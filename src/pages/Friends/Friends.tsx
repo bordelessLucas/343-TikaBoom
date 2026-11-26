@@ -8,6 +8,7 @@ import { auth } from '../../lib/supabase';
 import { usersService, UserProfile } from '../../services/usersService';
 import { authService } from '../../services/authService';
 import { messagesService } from '../../services/messagesService';
+import { realGiftService } from '../../services/realGiftService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafePad } from '../../hooks/useSafePad';
 
@@ -26,9 +27,11 @@ export const Friends = () => {
     loadFriends();
   }, []);
 
-  const loadFriends = async () => {
+  const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
+
+  const loadFriends = async (showSpinner: boolean = true) => {
     try {
-      setLoading(true);
+      if (showSpinner) setLoading(true);
       const user = auth.currentUser;
       if (!user) {
         navigate('Login');
@@ -53,6 +56,8 @@ export const Friends = () => {
   };
 
   const handleFollow = async (userId: string) => {
+    if (busyIds.has(userId)) return;
+    setBusyIds((prev) => new Set(prev).add(userId));
     try {
       const user = auth.currentUser;
       if (!user) {
@@ -60,23 +65,27 @@ export const Friends = () => {
         return;
       }
 
-      console.log('🔄 Seguindo usuário:', { followerId: user.uid, followingId: userId });
-      await usersService.followUser(user.uid, userId);
-      console.log('✅ Usuário seguido com sucesso');
-      
-      // Criar chat automaticamente ao seguir
+      const created = await usersService.followUser(user.uid, userId);
+
+      // Chat automático ao seguir (ignora falha)
       try {
         await messagesService.getOrCreateChat(user.uid, userId);
-        console.log('✅ Chat criado automaticamente ao seguir');
       } catch (error) {
         console.warn('⚠️ Não foi possível criar chat automaticamente:', error);
       }
-      
-      Alert.alert('Sucesso', 'Agora você está seguindo este usuário!');
-      await loadFriends();
+
+      if (created) Alert.alert('Sucesso', 'Agora você está seguindo este usuário!');
     } catch (error: any) {
       console.error('❌ Erro ao seguir usuário:', error);
       Alert.alert('Erro', error.message || 'Não foi possível seguir o usuário');
+    } finally {
+      // Sempre re-sincroniza com o banco: a tela nunca fica desatualizada
+      await loadFriends(false);
+      setBusyIds((prev) => {
+        const next = new Set(prev);
+        next.delete(userId);
+        return next;
+      });
     }
   };
 
@@ -90,16 +99,37 @@ export const Friends = () => {
     }
   };
 
+  const handleSendRealGift = async (user: UserProfile) => {
+    await realGiftService.setEntry({
+      recipient: {
+        id: user.uid,
+        name: user.displayName || user.username,
+        username: user.username,
+        photoURL: user.photoURL,
+      },
+      backTo: 'Friends',
+    });
+    navigate('RealGifts');
+  };
+
   const handleUnfollow = async (userId: string) => {
+    if (busyIds.has(userId)) return;
+    setBusyIds((prev) => new Set(prev).add(userId));
     try {
       const user = auth.currentUser;
       if (!user) return;
 
       await usersService.unfollowUser(user.uid, userId);
       Alert.alert('Sucesso', 'Você deixou de seguir este usuário');
-      await loadFriends();
     } catch (error: any) {
       Alert.alert('Erro', error.message || 'Não foi possível deixar de seguir');
+    } finally {
+      await loadFriends(false);
+      setBusyIds((prev) => {
+        const next = new Set(prev);
+        next.delete(userId);
+        return next;
+      });
     }
   };
 
@@ -154,18 +184,27 @@ export const Friends = () => {
           </View>
         </TouchableOpacity>
         {showFollowButton && !isCurrentUser && (
-          <View style={styles.cardRight}>
+          <View style={[styles.cardRight, { flexDirection: 'row', alignItems: 'center', gap: 8 }]}>
+            <TouchableOpacity
+              onPress={() => handleSendRealGift(user)}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel="Enviar presente real"
+            >
+              <MaterialIcons name="card-giftcard" size={22} color="#C0F93C" />
+            </TouchableOpacity>
             {isFollowingUser ? (
               <TouchableOpacity 
-                style={styles.unfollowButton}
+                style={[styles.unfollowButton, busyIds.has(user.uid) && { opacity: 0.5 }]}
                 onPress={() => handleUnfollow(user.uid)}
+                disabled={busyIds.has(user.uid)}
               >
                 <Text style={styles.unfollowButtonText}>Seguindo</Text>
               </TouchableOpacity>
             ) : (
               <TouchableOpacity 
-                style={styles.addButton}
+                style={[styles.addButton, busyIds.has(user.uid) && { opacity: 0.5 }]}
                 onPress={() => handleFollow(user.uid)}
+                disabled={busyIds.has(user.uid)}
               >
                 <Text style={styles.addButtonText}>Seguir</Text>
               </TouchableOpacity>

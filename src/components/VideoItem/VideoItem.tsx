@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, Dimensions, TouchableOpacity, Image, Alert } from 'react-native';
+import { View, Text, StyleSheet, Dimensions, TouchableOpacity, Image, Alert, AppState } from 'react-native';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -10,6 +10,7 @@ import { useNavigation } from '../../routes/NavigationContext';
 import { auth } from '../../lib/supabase';
 import { postsService } from '../../services/postsService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { createTrackPlayer } from '../../services/soundService';
 
 interface Comment {
     id: string;
@@ -33,6 +34,9 @@ interface VideoItemProps {
     creatorProfileImage?: string;
     postId?: string;
     authorId?: string;
+    soundUrl?: string;
+    soundTitle?: string;
+    soundArtist?: string;
     onView?: () => void;
 }
 
@@ -52,6 +56,9 @@ export const VideoItem = ({
     creatorProfileImage,
     postId,
     authorId,
+    soundUrl,
+    soundTitle,
+    soundArtist,
     onView
 }: VideoItemProps) => {
     const { navigate } = useNavigation();
@@ -137,6 +144,35 @@ export const VideoItem = ({
             player.pause();
         }
     }, [isActive, postId, hasViewed, isLoadingState, commentsVisible, player, isPhoto]);
+
+    // Som da galeria: toca junto do vídeo enquanto ele está ativo no feed
+    useEffect(() => {
+        if (isPhoto || !soundUrl) return;
+        if (!isActive) {
+            player.muted = false;
+            return;
+        }
+        player.muted = true; // o som escolhido substitui o áudio original
+        const track = createTrackPlayer(soundUrl, { loop: true });
+        track.play(true);
+        let sub: { remove: () => void } | null = null;
+        try {
+            sub = player.addListener('playToEnd', () => track.play(true));
+        } catch {
+            // sem sincronização no loop – a trilha segue em loop própria
+        }
+        // Música só enquanto o app está na tela (some ao ir para segundo plano)
+        const appSub = AppState.addEventListener('change', (state) => {
+            if (state === 'active') track.play();
+            else track.pause();
+        });
+        return () => {
+            appSub.remove();
+            sub?.remove();
+            track.release(); // pausa + libera: a música para ao sair do vídeo
+            player.muted = false;
+        };
+    }, [isActive, soundUrl, isPhoto, player]);
 
     useEffect(() => {
         if (isPhoto && isActive && postId && !hasViewed) {
@@ -390,6 +426,15 @@ export const VideoItem = ({
                         <Text style={styles.username}>@{username}</Text>
                     </TouchableOpacity>
                     <Text style={styles.description}>{description}</Text>
+                    {soundUrl && !isPhoto ? (
+                        <View style={styles.soundRow}>
+                            <MaterialIcons name="music-note" size={16} color="#FFFFFF" />
+                            <Text style={styles.soundText} numberOfLines={1}>
+                                {soundTitle || 'Som original'}
+                                {soundArtist ? ` · ${soundArtist}` : ''}
+                            </Text>
+                        </View>
+                    ) : null}
                 </View>
             </LinearGradient>
 
@@ -505,5 +550,18 @@ const styles = StyleSheet.create({
     description: {
         color: '#FFFFFF',
         fontSize: 14,
+    },
+    soundRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        marginTop: 10,
+        maxWidth: '75%',
+    },
+    soundText: {
+        color: '#FFFFFF',
+        fontSize: 13,
+        fontWeight: '600',
+        flexShrink: 1,
     },
 });

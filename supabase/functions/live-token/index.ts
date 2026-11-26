@@ -49,10 +49,40 @@ Deno.serve(async (req) => {
       .replace(/[^a-zA-Z0-9_-]/g, '-');
     const displayName = String(body.displayName || user.email || 'user').slice(0, 64);
     const asHost = Boolean(body.asHost);
+    let asGuest = Boolean(body.asGuest);
 
     if (!roomName) {
       return json({ error: 'roomName obrigatório' }, 400);
     }
+
+    // Convidado só publica se estiver approved na live daquela room
+    if (asGuest && !asHost) {
+      const { data: liveRow } = await supabase
+        .from('lives')
+        .select('id, host_id')
+        .eq('room_name', roomName)
+        .eq('status', 'live')
+        .maybeSingle();
+
+      if (!liveRow) {
+        return json({ error: 'LIVE não encontrada para convidado' }, 404);
+      }
+      if (liveRow.host_id === user.id) {
+        asGuest = false; // host usa asHost
+      } else {
+        const { data: guestRow } = await supabase
+          .from('live_guests')
+          .select('status')
+          .eq('live_id', liveRow.id)
+          .eq('user_id', user.id)
+          .maybeSingle();
+        if (guestRow?.status !== 'approved') {
+          return json({ error: 'Pedido de participação não aprovado' }, 403);
+        }
+      }
+    }
+
+    const canPublish = asHost || asGuest;
 
     const at = new AccessToken(apiKey, apiSecret, {
       identity: user.id,
@@ -63,7 +93,7 @@ Deno.serve(async (req) => {
     at.addGrant({
       roomJoin: true,
       room: roomName,
-      canPublish: asHost,
+      canPublish,
       canSubscribe: true,
       canPublishData: true,
     });

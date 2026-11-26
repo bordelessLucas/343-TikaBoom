@@ -41,19 +41,27 @@ export const usersService = {
     }
   },
 
-  async followUser(followerId: string, followingId: string): Promise<void> {
+  /**
+   * Idempotente: se já segue (tela desatualizada, toque duplo, etc.) não é erro.
+   * Retorna true se criou o follow agora, false se já existia.
+   */
+  async followUser(followerId: string, followingId: string): Promise<boolean> {
     if (followerId === followingId) {
       throw new Error('Você não pode seguir a si mesmo');
     }
-
-    const already = await this.isFollowing(followerId, followingId);
-    if (already) throw new Error('Você já está seguindo este usuário');
 
     const { error } = await supabase.from('follows').insert({
       follower_id: followerId,
       following_id: followingId,
     });
-    if (error) throw new Error(error.message || 'Erro ao seguir usuário');
+
+    if (error) {
+      // 23505 = chave primária duplicada → já seguia
+      if ((error as any).code === '23505' || /duplicate key/i.test(error.message || '')) {
+        return false;
+      }
+      throw new Error(error.message || 'Erro ao seguir usuário');
+    }
 
     try {
       const { notificationsService } = await import('./notificationsService');
@@ -72,13 +80,13 @@ export const usersService = {
     } catch (notifError) {
       console.error('Erro ao criar notificação de follow:', notifError);
     }
+
+    return true;
   },
 
+  /** Idempotente: deixar de seguir quem já não segue não gera erro. */
   async unfollowUser(followerId: string, followingId: string): Promise<void> {
     if (followerId === followingId) throw new Error('Operação inválida');
-
-    const isFollowing = await this.isFollowing(followerId, followingId);
-    if (!isFollowing) throw new Error('Você não está seguindo este usuário');
 
     const { error } = await supabase
       .from('follows')

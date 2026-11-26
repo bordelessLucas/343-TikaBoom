@@ -9,21 +9,42 @@ import {
     GiftEffectOverlay,
     type GiftEffectPayload,
 } from '../GiftEffectOverlay/GiftEffectOverlay';
+import { getGiftEffectVideo, resolveGiftEffect } from '../../lib/giftCatalog';
+import { useNavigation } from '../../routes/NavigationContext';
+import { useAppDialog } from '../AppDialog/AppDialog';
+import {
+    walletService,
+    InsufficientFundsError,
+    coinsToCents,
+    formatCents,
+} from '../../services/walletService';
 
 interface Gift {
     id: string;
     name: string;
     price: number;
     imageUri?: ImageSourcePropType; // Para imagens customizadas
+    videoUri?: number;
 }
 
 
+const withVideoCover = (gift: Gift): Gift => {
+    const fromCatalog = resolveGiftEffect(gift.id);
+    if (!fromCatalog) return gift;
+    return {
+        ...gift,
+        name: fromCatalog.name,
+        imageUri: fromCatalog.imageUri,
+        videoUri: fromCatalog.videoUri,
+    };
+};
+
 const GIFTS: Gift[] = [
     { id: '1', name: 'Futuro', price: 1000, imageUri: require('../../../assets/futuro.png') as ImageSourcePropType },
-    { id: '2', name: 'Dragão', price: 5000, imageUri: require('../../../assets/dragaoft.png') as ImageSourcePropType },
-    { id: '3', name: 'Metamorfose', price: 3000, imageUri: require('../../../assets/metamorfose.png') as ImageSourcePropType },
-    { id: '4', name: 'Metamorfose', price: 4000, imageUri: require('../../../assets/metamorfoseEvolucao.png') as ImageSourcePropType },
-    { id: '5', name: 'Fada', price: 5000, imageUri: require('../../../assets/fadaMetamorfose.png') as ImageSourcePropType },
+    withVideoCover({ id: '2', name: 'Dragão', price: 5000, imageUri: require('../../../assets/dragaoft.png') as ImageSourcePropType }),
+    withVideoCover({ id: '3', name: 'Metamorfose', price: 3000, imageUri: require('../../../assets/metamorfose.png') as ImageSourcePropType }),
+    withVideoCover({ id: '4', name: 'Metamorfose', price: 4000, imageUri: require('../../../assets/metamorfoseEvolucao.png') as ImageSourcePropType }),
+    withVideoCover({ id: '5', name: 'Fada', price: 5000, imageUri: require('../../../assets/fadaMetamorfose.png') as ImageSourcePropType }),
     { id: '6', name: 'Borboleta', price: 5000, imageUri: require('../../../assets/borboleta.png') as ImageSourcePropType },
     { id: '7', name: 'Borboleta', price: 6000, imageUri: require('../../../assets/BorboletaQ.png') as ImageSourcePropType },
     { id: '8', name: 'Odisseia', price: 10000, imageUri: require('../../../assets/Espaco.png') as ImageSourcePropType },
@@ -48,7 +69,7 @@ const GIFTS: Gift[] = [
     { id: '28', name: 'Planeta Fantasia', price: 4000, imageUri: require('../../../assets/planeta.png') as ImageSourcePropType },
     { id: '29', name: 'Baleia Arco-íris', price: 3000, imageUri: require('../../../assets/baleia.png') as ImageSourcePropType },
     { id: '30', name: 'Chicabanga', price: 10000, imageUri: require('../../../assets/festa.png') as ImageSourcePropType },
-    { id: '31', name: 'Tika Boom!', price: 5000, imageUri: require('../../../assets/tikaB.png') as ImageSourcePropType },
+    withVideoCover({ id: '31', name: 'Tika Boom!', price: 5000, imageUri: require('../../../assets/tikaB.png') as ImageSourcePropType }),
     { id: '32', name: 'Leão Alado', price: 50000, imageUri: require('../../../assets/leaoASA.png') as ImageSourcePropType },
     { id: '33', name: 'Vila', price: 3000, imageUri: require('../../../assets/vila.png') as ImageSourcePropType },
     { id: '34', name: 'Elefantes', price: 1000, imageUri: require('../../../assets/elefantes.png') as ImageSourcePropType },
@@ -64,7 +85,7 @@ const GIFTS: Gift[] = [
     { id: '44', name: 'Emoji Pirado', price: 200, imageUri: require('../../../assets/emoji.png') as ImageSourcePropType },
     { id: '45', name: 'Uau', price: 100, imageUri: require('../../../assets/uau.png') as ImageSourcePropType },
     { id: '46', name: 'Neon', price: 100, imageUri: require('../../../assets/neon.png') as ImageSourcePropType },
-    { id: '47', name: 'Presente', price: 100, imageUri: require('../../../assets/presente.png') as ImageSourcePropType },
+    withVideoCover({ id: '47', name: 'Presente', price: 100, imageUri: require('../../../assets/presente.png') as ImageSourcePropType }),
     { id: '48', name: 'Trovão', price: 50, imageUri: require('../../../assets/trovao.png') as ImageSourcePropType },
     { id: '49', name: 'Foguete', price: 30, imageUri: require('../../../assets/foguete.png') as ImageSourcePropType },
     { id: '50', name: 'Estrela Cadente', price: 30, imageUri: require('../../../assets/estrela.png') as ImageSourcePropType },
@@ -133,6 +154,9 @@ export const BattleItem = ({
     onSendMessage,
 }: BattleItemProps) => {
     const chatScrollRef = useRef<ScrollView>(null);
+    const sendingGiftRef = useRef(false);
+    const { navigate } = useNavigation();
+    const { dialog, showDialog } = useAppDialog();
     const playerA = useVideoPlayer(videoA, (p) => {
         p.loop = true;
         p.muted = false;
@@ -283,20 +307,62 @@ export const BattleItem = ({
         }
     };
 
-    const handleSendGift = (gift: Gift, side: 'A' | 'B') => {
+    const handleSendGift = async (gift: Gift, side: 'A' | 'B') => {
+        if (sendingGiftRef.current) return;
+        sendingGiftRef.current = true;
         setShowGiftsModal(false);
         setSelectedGift(null);
         setSelectedSide(null);
 
         const streamerName = side === 'A' ? streamerA.name : streamerB.name;
+
+        // Desconta do saldo depositado; sem saldo suficiente, não envia
+        try {
+            await walletService.spend({
+                amountCents: coinsToCents(gift.price),
+                description: `Presente: ${gift.name} para ${streamerName}`,
+                refType: 'battle_gift',
+                refId: gift.id,
+            });
+        } catch (e: any) {
+            sendingGiftRef.current = false;
+            // espera o modal de presentes fechar antes de abrir o dialog do app
+            setTimeout(() => {
+                if (e instanceof InsufficientFundsError) {
+                    showDialog({
+                        emoji: '💸',
+                        title: 'Saldo insuficiente',
+                        message:
+                            e.balanceCents <= 0
+                                ? `Você não tem dinheiro na plataforma. ${gift.name} custa ${formatCents(e.requiredCents)}.`
+                                : `Seu saldo é ${formatCents(e.balanceCents)} e ${gift.name} custa ${formatCents(e.requiredCents)}.`,
+                        buttons: [
+                            { text: 'Agora não', style: 'cancel' },
+                            { text: 'Adicionar dinheiro', onPress: () => navigate('Wallet') },
+                        ],
+                    });
+                } else {
+                    showDialog({
+                        icon: 'error-outline',
+                        title: 'Não foi possível enviar',
+                        message: e?.message || 'Tente novamente em instantes.',
+                    });
+                }
+            }, 350);
+            return;
+        }
+        sendingGiftRef.current = false;
+
         const isRealGift =
             gift.name.toLowerCase().includes('presente') || gift.id === '47';
+        const videoUri = gift.videoUri ?? getGiftEffectVideo(gift.id);
 
-        // Efeito central estilo TikTok
+        // Efeito central estilo TikTok (vídeo da galeria quando existir)
         setGiftEffect({
             id: `${gift.id}_${Date.now()}`,
             name: gift.name,
             imageUri: gift.imageUri,
+            videoUri,
             senderName: 'Você',
             targetName: streamerName,
             isRealGift,
@@ -615,7 +681,7 @@ export const BattleItem = ({
                                     </View>
                                     <View style={styles.giftItemInfo}>
                                         <Text style={styles.giftItemName}>{gift.name}</Text>
-                                        <Text style={styles.giftItemPrice}>{gift.price} moedas</Text>
+                                        <Text style={styles.giftItemPrice}>{formatCents(coinsToCents(gift.price))}</Text>
                                     </View>
                                 </TouchableOpacity>
                             ))}
@@ -692,6 +758,7 @@ export const BattleItem = ({
                 gift={giftEffect}
                 onFinished={() => setGiftEffect(null)}
             />
+            {dialog}
         </View>
     );
 };

@@ -4,6 +4,7 @@ import { VideoItem } from '../../components/VideoItem/VideoItem';
 import { TopBar } from '../../components/TopBar/TopBar';
 import { useNavigation } from '../../routes/NavigationContext';
 import { postsService, Post } from '../../services/postsService';
+import { stopAllSounds } from '../../services/soundService';
 import { styles } from './Home.styles';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -23,6 +24,9 @@ interface FeedItem {
     authorId: string;
     userProfileImage?: string;
     creatorProfileImage?: string;
+    soundUrl?: string;
+    soundTitle?: string;
+    soundArtist?: string;
 }
 
 export const Home = () => {
@@ -32,6 +36,13 @@ export const Home = () => {
     const [feedItems, setFeedItems] = useState<FeedItem[]>([]);
     const [loading, setLoading] = useState(true);
     const flatListRef = useRef<FlatList>(null);
+
+    // Ao sair do feed, nenhuma música pode continuar tocando
+    useEffect(() => {
+        return () => {
+            stopAllSounds();
+        };
+    }, []);
 
     useEffect(() => {
         if (currentScreen === 'Home') {
@@ -97,6 +108,9 @@ export const Home = () => {
                     id: post.id,
                     postId: post.id,
                     authorId: post.authorId,
+                    soundUrl: post.soundUrl,
+                    soundTitle: post.soundTitle,
+                    soundArtist: post.soundArtist,
                     videoUri: post.mediaURL,
                     mediaType: post.mediaType === 'photo' ? 'photo' : 'video',
                     username: post.authorUsername,
@@ -155,6 +169,9 @@ export const Home = () => {
                 shares={item.shares}
                 postId={item.postId}
                 authorId={item.authorId}
+                soundUrl={item.soundUrl}
+                soundTitle={item.soundTitle}
+                soundArtist={item.soundArtist}
                 userProfileImage={item.userProfileImage}
                 creatorProfileImage={item.creatorProfileImage}
             />

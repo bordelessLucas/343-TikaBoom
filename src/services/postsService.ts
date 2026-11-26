@@ -66,6 +66,15 @@ export const postsService = {
         description: postData.description,
         hashtags: postData.hashtags || [],
         is_private: postData.isPrivate,
+        // Só envia colunas de som quando houver (evita erro se a migration ainda não rodou)
+        ...(postData.soundUrl
+          ? {
+              sound_id: postData.soundId ?? null,
+              sound_title: postData.soundTitle ?? null,
+              sound_artist: postData.soundArtist ?? null,
+              sound_url: postData.soundUrl,
+            }
+          : {}),
       })
       .select('id')
       .single();

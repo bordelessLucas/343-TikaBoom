@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { walletService } from '../../services/walletService';
 import { View, Text, ScrollView, TouchableOpacity, FlatList, Alert } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -18,77 +19,48 @@ interface Transaction {
 export const Wallet = () => {
     const { navigate } = useNavigation();
     const safe = useSafePad();
-    const [balance] = useState(1250.50);
-    const [totalEarned] = useState(3450.00);
-    const [totalSpent] = useState(2199.50);
+    const [balance, setBalance] = useState(0);
+    const [transactions, setTransactions] = useState<Transaction[]>([]);
+    const [loading, setLoading] = useState(true);
 
-    // Dados mockados de transações
-    const [transactions] = useState<Transaction[]>([
-        {
-            id: '1',
-            type: 'earned',
-            amount: 150.00,
-            description: 'Ganhos de visualizações',
-            date: '2024-01-15',
-            status: 'completed',
-        },
-        {
-            id: '2',
-            type: 'spent',
-            amount: 50.00,
-            description: 'Compra de moedas',
-            date: '2024-01-14',
-            status: 'completed',
-        },
-        {
-            id: '3',
-            type: 'deposit',
-            amount: 500.00,
-            description: 'Depósito via PIX',
-            date: '2024-01-12',
-            status: 'completed',
-        },
-        {
-            id: '4',
-            type: 'earned',
-            amount: 75.00,
-            description: 'Ganhos de curtidas',
-            date: '2024-01-10',
-            status: 'completed',
-        },
-        {
-            id: '5',
-            type: 'withdrawal',
-            amount: 200.00,
-            description: 'Saque para conta bancária',
-            date: '2024-01-08',
-            status: 'completed',
-        },
-        {
-            id: '6',
-            type: 'earned',
-            amount: 120.00,
-            description: 'Ganhos de compartilhamentos',
-            date: '2024-01-05',
-            status: 'completed',
-        },
-        {
-            id: '7',
-            type: 'spent',
-            amount: 30.00,
-            description: 'Compra de moedas',
-            date: '2024-01-03',
-            status: 'completed',
-        },
-        {
-            id: '8',
-            type: 'deposit',
-            amount: 1000.00,
-            description: 'Depósito via cartão',
-            date: '2024-01-01',
-            status: 'completed',
-        },
-    ]);
+    // Saldo e extrato reais (Supabase). Sem depósito, o saldo é R$ 0,00.
+    useEffect(() => {
+        let alive = true;
+        (async () => {
+            try {
+                const [cents, txs] = await Promise.all([
+                    walletService.getBalanceCents(),
+                    walletService.listTransactions(),
+                ]);
+                if (!alive) return;
+                setBalance(cents / 100);
+                setTransactions(
+                    txs.map((t) => ({
+                        id: t.id,
+                        type: t.type === 'spend' ? 'spent' : t.type === 'refund' ? 'deposit' : t.type,
+                        amount: Math.abs(t.amountCents) / 100,
+                        description: t.description || (t.type === 'deposit' ? 'Depósito' : 'Transação'),
+                        date: new Date(t.createdAt).toISOString(),
+                        status: 'completed',
+                    }))
+                );
+            } catch (e: any) {
+                console.warn('wallet load:', e?.message);
+            } finally {
+                if (alive) setLoading(false);
+            }
+        })();
+        return () => {
+            alive = false;
+        };
+    }, []);
+
+    const totalEarned = transactions
+        .filter((t) => t.type === 'deposit' || t.type === 'earned')
+        .reduce((sum, t) => sum + t.amount, 0);
+    const totalSpent = transactions
+        .filter((t) => t.type === 'spent')
+        .reduce((sum, t) => sum + t.amount, 0);
 
     const formatCurrency = (value: number) => {
         return new Intl.NumberFormat('pt-BR', {
@@ -247,7 +219,7 @@ export const Wallet = () => {
                             <View style={styles.balanceStatItem}>
                                 <MaterialIcons name="trending-up" size={16} color="#4CAF50" />
                                 <Text style={styles.balanceStatText}>
-                                    Ganhos: {formatCurrency(totalEarned)}
+                                    Entradas: {formatCurrency(totalEarned)}
                                 </Text>
                             </View>
                             <View style={styles.balanceStatItem}>
@@ -288,7 +260,7 @@ export const Wallet = () => {
                     <View style={styles.quickStatCard}>
                         <MaterialIcons name="attach-money" size={24} color="#4CAF50" />
                         <Text style={styles.quickStatValue}>{formatCurrency(totalEarned)}</Text>
-                        <Text style={styles.quickStatLabel}>Total Ganho</Text>
+                        <Text style={styles.quickStatLabel}>Total Entradas</Text>
                     </View>
                     <View style={styles.quickStatCard}>
                         <MaterialIcons name="shopping-cart" size={24} color="#FF6B6B" />
@@ -317,9 +289,11 @@ export const Wallet = () => {
                 ) : (
                     <View style={styles.emptyTransactions}>
                         <MaterialIcons name="account-balance-wallet" size={48} color="rgba(255,255,255,0.3)" />
-                        <Text style={styles.emptyTransactionsText}>Nenhuma transação ainda</Text>
+                        <Text style={styles.emptyTransactionsText}>
+                            {loading ? 'Carregando...' : 'Nenhuma transação ainda'}
+                        </Text>
                         <Text style={styles.emptyTransactionsSubtext}>
-                            Suas transações aparecerão aqui
+                            {loading ? '' : 'Seus depósitos e gastos aparecerão aqui'}
                         </Text>
                     </View>
                 )}

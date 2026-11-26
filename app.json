@@ -23,6 +23,7 @@
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.READ_MEDIA_IMAGES",
         "android.permission.READ_MEDIA_VIDEO"
       ]
@@ -30,14 +31,10 @@
     "web": {
       "favicon": "./assets/favicon.png"
     },
-    "extra": {
-      "eas": {
-        "projectId": "287b45e2-2fb3-40af-9da9-b3839776a6fe"
-      }
-    },
     "plugins": [
       "expo-font",
       "expo-video",
+      "expo-audio",
       [
         "expo-camera",
         {
@@ -60,6 +57,17 @@
           "backgroundColor": "#ffffff"
         }
       ]
-    ]
+    ],
+    "extra": {
+      "dailyApiKey": "",
+      "deepArLicenseKey": "",
+      "deepArAppDomain": "",
+      "supabaseUrl": "",
+      "supabaseAnonKey": "",
+      "eas": {
+        "projectId": "85e4aec4-6920-43bf-ad42-b913136fbab5"
+      }
+    },
+    "owner": "lcmonteiro7"
   }
 }

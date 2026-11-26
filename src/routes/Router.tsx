@@ -18,6 +18,8 @@ import { Groups } from "../pages/Groups/Groups";
 import { GroupChat } from "../pages/GroupChat/GroupChat";
 import { LiveWatch } from "../pages/LiveWatch/LiveWatch";
 import { GiftProfile } from "../pages/GiftProfile/GiftProfile";
+import { RealGifts } from "../pages/RealGifts/RealGifts";
+import { Admin } from "../pages/Admin/Admin";
 import { useNavigation } from "./NavigationContext";
 import { BottomNavigation } from "../components/BottomNavigation/BottomNavigation";
 
@@ -64,6 +66,10 @@ export const Router = () => {
         return <LiveWatch />;
       case "GiftProfile":
         return <GiftProfile />;
+      case "RealGifts":
+        return <RealGifts />;
+      case "Admin":
+        return <Admin />;
       default:
         return <Login />;
     }

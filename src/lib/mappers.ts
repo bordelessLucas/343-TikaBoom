@@ -4,6 +4,7 @@ import type {
   Comment,
   Message,
   LiveSession,
+  LiveGuest,
   Notification,
 } from '../types/models';
 
@@ -39,6 +40,10 @@ export function mapPost(row: any, likedBy: string[] = [], savedBy: string[] = []
     description: row.description ?? '',
     hashtags: row.hashtags ?? [],
     isPrivate: !!row.is_private,
+    soundId: row.sound_id ?? undefined,
+    soundTitle: row.sound_title ?? undefined,
+    soundArtist: row.sound_artist ?? undefined,
+    soundUrl: row.sound_url ?? undefined,
     likes: row.likes ?? 0,
     comments: row.comments ?? 0,
     shares: row.shares ?? 0,
@@ -92,9 +97,24 @@ export function mapLive(row: any): LiveSession {
     roomName: row.room_name,
     roomUrl: row.room_url ?? undefined,
     viewerCount: row.viewer_count || 0,
+    maxGuests: typeof row.max_guests === 'number' ? row.max_guests : 4,
     startedAt: row.started_at ? new Date(row.started_at).getTime() : Date.now(),
     endedAt: row.ended_at ? new Date(row.ended_at).getTime() : undefined,
     provider: row.provider || 'local',
+  };
+}
+
+export function mapLiveGuest(row: any): LiveGuest {
+  return {
+    id: row.id,
+    liveId: row.live_id,
+    userId: row.user_id,
+    displayName: row.display_name || 'Usuário',
+    username: row.username || 'user',
+    photoURL: row.photo_url ?? undefined,
+    status: row.status,
+    createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
+    decidedAt: row.decided_at ? new Date(row.decided_at).getTime() : undefined,
   };
 }
 

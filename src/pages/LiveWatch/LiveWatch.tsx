@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -10,40 +10,50 @@ import {
   FlatList,
   Image,
   ImageSourcePropType,
+  Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useNavigation } from '../../routes/NavigationContext';
 import { livesService, LiveSession } from '../../services/livesService';
 import { LiveRoomWebView } from '../../components/LiveRoom/LiveRoomWebView';
-import { prepareViewerLiveRoom } from '../../services/liveProvider';
+import { prepareViewerLiveRoom, prepareGuestLiveRoom } from '../../services/liveProvider';
+import { liveGuestsService } from '../../services/liveGuestsService';
+import { realGiftService } from '../../services/realGiftService';
+import {
+  walletService,
+  InsufficientFundsError,
+  coinsToCents,
+  formatCents,
+} from '../../services/walletService';
+import { useAppDialog } from '../../components/AppDialog/AppDialog';
+import type { LiveGuest, LiveGuestStatus } from '../../types/models';
 import { auth } from '../../lib/supabase';
 import { useSafePad } from '../../hooks/useSafePad';
 import {
   GiftEffectOverlay,
   type GiftEffectPayload,
 } from '../../components/GiftEffectOverlay/GiftEffectOverlay';
+import { GIFT_VIDEO_GALLERY, resolveGiftEffect } from '../../lib/giftCatalog';
 
 type QuickGift = {
   id: string;
   name: string;
   price: number;
   imageUri: ImageSourcePropType;
+  videoUri?: number;
   isRealGift?: boolean;
 };
 
-const QUICK_GIFTS: QuickGift[] = [
-  { id: 'tika', name: 'Tika Boom!', price: 5000, imageUri: require('../../../assets/tikaB.png') },
-  { id: 'dragao', name: 'Dragão', price: 5000, imageUri: require('../../../assets/dragaoft.png') },
-  { id: 'fada', name: 'Fada', price: 5000, imageUri: require('../../../assets/fadaMetamorfose.png') },
-  {
-    id: 'presente_real',
-    name: 'Presente Real',
-    price: 100,
-    imageUri: require('../../../assets/presente.png'),
-    isRealGift: true,
-  },
-];
+/** Galeria rápida = memória de presentes com vídeo de efeito */
+const QUICK_GIFTS: QuickGift[] = GIFT_VIDEO_GALLERY.map((g) => ({
+  id: g.id,
+  name: g.name,
+  price: g.price,
+  imageUri: g.imageUri,
+  videoUri: g.videoUri,
+  isRealGift: g.isRealGift,
+}));
 
 const LIVE_ID_KEY = '@tikaboom_watching_live_id';
 const LIVE_ROOM_URL_KEY = '@tikaboom_watching_live_url';
@@ -59,19 +69,135 @@ export const LiveWatch = () => {
   const [error, setError] = useState('');
   const [giftsOpen, setGiftsOpen] = useState(false);
   const [giftEffect, setGiftEffect] = useState<GiftEffectPayload | null>(null);
+  const [myGuest, setMyGuest] = useState<LiveGuest | null>(null);
+  const [requesting, setRequesting] = useState(false);
+  const [joiningAsGuest, setJoiningAsGuest] = useState(false);
+  const sendingGiftRef = useRef(false);
+  const { dialog, showDialog } = useAppDialog();
+  const guestPublishRef = useRef(false);
+  const joiningRef = useRef(false);
   const top = safe.paddingTop;
 
-  const sendGift = (gift: QuickGift) => {
+  const displayName =
+    auth.currentUser?.displayName ||
+    auth.currentUser?.email?.split('@')[0] ||
+    'Viewer';
+
+  const sendGift = async (gift: QuickGift) => {
+    if (sendingGiftRef.current) return;
+    sendingGiftRef.current = true;
     setGiftsOpen(false);
+    try {
+      // Desconta do saldo depositado; sem saldo suficiente, não envia
+      await walletService.spend({
+        amountCents: coinsToCents(gift.price),
+        description: `Presente: ${gift.name}`,
+        refType: 'live_gift',
+        refId: live?.id,
+      });
+    } catch (e: any) {
+      sendingGiftRef.current = false;
+      // espera o sheet de presentes fechar antes de abrir o dialog do app
+      setTimeout(() => {
+        if (e instanceof InsufficientFundsError) {
+          showDialog({
+            emoji: '💸',
+            title: 'Saldo insuficiente',
+            message:
+              e.balanceCents <= 0
+                ? `Você não tem dinheiro na plataforma. ${gift.name} custa ${formatCents(e.requiredCents)}.`
+                : `Seu saldo é ${formatCents(e.balanceCents)} e ${gift.name} custa ${formatCents(e.requiredCents)}.`,
+            buttons: [
+              { text: 'Agora não', style: 'cancel' },
+              { text: 'Adicionar dinheiro', onPress: () => navigate('Wallet') },
+            ],
+          });
+        } else {
+          showDialog({
+            icon: 'error-outline',
+            title: 'Não foi possível enviar',
+            message: e?.message || 'Tente novamente em instantes.',
+          });
+        }
+      }, 350);
+      return;
+    }
+    sendingGiftRef.current = false;
+    const fromCatalog = resolveGiftEffect(gift.id);
     setGiftEffect({
       id: `${gift.id}_${Date.now()}`,
       name: gift.name,
       imageUri: gift.imageUri,
+      videoUri: gift.videoUri ?? fromCatalog?.videoUri,
       senderName: auth.currentUser?.displayName || 'Você',
       targetName: live?.hostDisplayName || live?.hostUsername,
-      isRealGift: !!gift.isRealGift,
+      isRealGift: !!gift.isRealGift || !!fromCatalog?.isRealGift,
     });
   };
+
+  const openRealGifts = async () => {
+    setGiftsOpen(false);
+    if (!live) return;
+    const isHostKnown = live.hostId && live.hostId !== 'unknown' && live.hostId !== 'daily';
+    await realGiftService.setEntry({
+      recipient: isHostKnown
+        ? {
+            id: live.hostId,
+            name: live.hostDisplayName || live.hostUsername,
+            username: live.hostUsername,
+            photoURL: live.hostPhotoURL,
+            liveId: live.id.startsWith('daily_') || live.id.startsWith('lk_') ? undefined : live.id,
+          }
+        : null,
+      backTo: 'LiveWatch',
+    });
+    navigate('RealGifts');
+  };
+
+  const upgradeToGuestPublish = useCallback(async (session: LiveSession) => {
+    if (guestPublishRef.current || joiningRef.current) return;
+    joiningRef.current = true;
+    guestPublishRef.current = true;
+    setJoiningAsGuest(true);
+    try {
+      const name =
+        auth.currentUser?.displayName ||
+        auth.currentUser?.email?.split('@')[0] ||
+        'Viewer';
+      const prepared = await prepareGuestLiveRoom({
+        roomName: session.roomName,
+        roomUrl: session.roomUrl,
+        provider: session.provider,
+        displayName: name,
+      });
+      setEmbedUrl(prepared.embedUrl);
+    } catch (e: any) {
+      guestPublishRef.current = false;
+      Alert.alert('Participar', e?.message || 'Não foi possível entrar com câmera');
+    } finally {
+      joiningRef.current = false;
+      setJoiningAsGuest(false);
+    }
+  }, []);
+
+  const downgradeToViewer = useCallback(async (session: LiveSession) => {
+    guestPublishRef.current = false;
+    try {
+      const name =
+        auth.currentUser?.displayName ||
+        auth.currentUser?.email?.split('@')[0] ||
+        'Viewer';
+      const prepared = await prepareViewerLiveRoom({
+        roomName: session.roomName,
+        roomUrl: session.roomUrl,
+        provider: session.provider,
+        displayName: name,
+      });
+      setEmbedUrl(prepared.embedUrl);
+    } catch {
+      // mantém embed atual
+    }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -112,6 +238,7 @@ export const LiveWatch = () => {
             roomName: roomNameHint || id?.replace(/^(daily_|lk_)/, '') || '',
             roomUrl: roomUrlHint || undefined,
             viewerCount: 0,
+            maxGuests: 4,
             startedAt: Date.now(),
             provider: providerHint || (roomUrlHint?.includes('daily') ? 'daily' : 'livekit'),
           };
@@ -126,21 +253,15 @@ export const LiveWatch = () => {
 
         setLive(session);
 
-        const userName =
-          auth.currentUser?.displayName ||
-          auth.currentUser?.email?.split('@')[0] ||
-          'Viewer';
-
         try {
           const prepared = await prepareViewerLiveRoom({
             roomName: session.roomName,
             roomUrl: session.roomUrl,
             provider: session.provider,
-            displayName: userName,
+            displayName,
           });
           if (!cancelled) setEmbedUrl(prepared.embedUrl);
         } catch (e: any) {
-          // Daily: roomUrl pode já ser a URL da sala
           if (session.roomUrl?.includes('daily.co')) {
             if (!cancelled) setEmbedUrl(session.roomUrl);
           } else if (!cancelled) {
@@ -150,6 +271,17 @@ export const LiveWatch = () => {
 
         if (id && !id.startsWith('daily_') && !id.startsWith('lk_')) {
           livesService.incrementViewers(id, 1).catch(() => {});
+          try {
+            const existing = await liveGuestsService.getMyGuest(id);
+            if (!cancelled && existing) {
+              setMyGuest(existing);
+              if (existing.status === 'approved') {
+                upgradeToGuestPublish(session);
+              }
+            }
+          } catch {
+            // ignore
+          }
         }
       } catch (e: any) {
         if (!cancelled) setError(e?.message || 'Erro ao abrir LIVE');
@@ -166,7 +298,82 @@ export const LiveWatch = () => {
         }
       });
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- carrega a sala uma vez ao montar
   }, []);
+
+  // Realtime do próprio pedido / aprovação
+  useEffect(() => {
+    if (!live?.id || live.id.startsWith('daily_') || live.id.startsWith('lk_')) return;
+    if (live.hostId === auth.currentUser?.uid) return;
+
+    const unsub = liveGuestsService.subscribeLiveGuests(live.id, (guests) => {
+      const uid = auth.currentUser?.uid;
+      if (!uid) return;
+      const mine = guests.find((g) => g.userId === uid) || null;
+      setMyGuest(mine);
+
+      if (mine?.status === 'approved' && !guestPublishRef.current) {
+        upgradeToGuestPublish(live);
+      }
+      if (
+        mine &&
+        (mine.status === 'rejected' || mine.status === 'left' || mine.status === 'pending') &&
+        guestPublishRef.current
+      ) {
+        downgradeToViewer(live);
+      }
+    });
+
+    return unsub;
+  }, [live, upgradeToGuestPublish, downgradeToViewer]);
+
+  const requestJoin = async () => {
+    if (!live || !auth.currentUser) {
+      Alert.alert('Login', 'Faça login para pedir para participar.');
+      navigate('Login');
+      return;
+    }
+    if (live.hostId === auth.currentUser.uid) {
+      Alert.alert('LIVE', 'Você já é o host desta LIVE.');
+      return;
+    }
+    if (live.id.startsWith('daily_') || live.id.startsWith('lk_')) {
+      Alert.alert('LIVE', 'Pedidos de participação precisam da LIVE salva no banco.');
+      return;
+    }
+
+    setRequesting(true);
+    try {
+      const guest = await liveGuestsService.requestJoin(live.id);
+      setMyGuest(guest);
+      if (guest.status === 'approved') {
+        await upgradeToGuestPublish(live);
+      } else {
+        Alert.alert('Pedido enviado', 'Aguarde o host aceitar seu pedido.');
+      }
+    } catch (e: any) {
+      Alert.alert('Participar', e?.message || 'Não foi possível enviar o pedido');
+    } finally {
+      setRequesting(false);
+    }
+  };
+
+  const leaveGuest = async () => {
+    if (!live) return;
+    try {
+      await liveGuestsService.leave(live.id);
+      setMyGuest((prev) =>
+        prev ? { ...prev, status: 'left' as LiveGuestStatus } : null
+      );
+      await downgradeToViewer(live);
+    } catch (e: any) {
+      Alert.alert('Sair', e?.message || 'Não foi possível sair do grid');
+    }
+  };
+
+  const guestStatus = myGuest?.status;
+  const canRequest =
+    !guestStatus || guestStatus === 'rejected' || guestStatus === 'left';
 
   return (
     <View style={styles.container}>
@@ -213,6 +420,39 @@ export const LiveWatch = () => {
             <Text style={styles.viewers}>{live.viewerCount}</Text>
           </View>
 
+          {live.hostId !== auth.currentUser?.uid && (
+            <View style={[styles.joinBar, { bottom: safe.bottom + 90 }]}>
+              {joiningAsGuest ? (
+                <View style={styles.joinPending}>
+                  <ActivityIndicator color="#C0F93C" size="small" />
+                  <Text style={styles.joinPendingText}>Entrando no grid…</Text>
+                </View>
+              ) : guestStatus === 'approved' ? (
+                <TouchableOpacity style={styles.leaveJoinBtn} onPress={leaveGuest}>
+                  <Ionicons name="exit-outline" size={18} color="#fff" />
+                  <Text style={styles.leaveJoinText}>Sair do grid</Text>
+                </TouchableOpacity>
+              ) : guestStatus === 'pending' ? (
+                <View style={styles.joinPending}>
+                  <Ionicons name="hourglass-outline" size={18} color="#C0F93C" />
+                  <Text style={styles.joinPendingText}>Aguardando host…</Text>
+                </View>
+              ) : canRequest ? (
+                <TouchableOpacity
+                  style={styles.joinBtn}
+                  onPress={requestJoin}
+                  disabled={requesting}
+                  activeOpacity={0.85}
+                >
+                  <Ionicons name="videocam" size={18} color="#111" />
+                  <Text style={styles.joinBtnText}>
+                    {requesting ? 'Enviando…' : 'Pedir para participar'}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          )}
+
           <TouchableOpacity
             style={[styles.giftFab, { bottom: safe.bottom + 24 }]}
             onPress={() => setGiftsOpen(true)}
@@ -235,6 +475,14 @@ export const LiveWatch = () => {
               />
               <View style={styles.modalSheet}>
                 <Text style={styles.modalTitle}>Enviar presente</Text>
+                <TouchableOpacity style={styles.realGiftRow} onPress={openRealGifts} activeOpacity={0.85}>
+                  <Ionicons name="gift" size={22} color="#111" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.realGiftRowTitle}>Presente Real</Text>
+                    <Text style={styles.realGiftRowSub}>Camisa, calça, tênis… entregue na casa</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={20} color="#111" />
+                </TouchableOpacity>
                 <FlatList
                   data={QUICK_GIFTS}
                   keyExtractor={(item) => item.id}
@@ -254,7 +502,7 @@ export const LiveWatch = () => {
                       {item.isRealGift && (
                         <Text style={styles.realTag}>Presente Real</Text>
                       )}
-                      <Text style={styles.giftPrice}>{item.price} moedas</Text>
+                      <Text style={styles.giftPrice}>{formatCents(coinsToCents(item.price))}</Text>
                     </TouchableOpacity>
                   )}
                 />
@@ -265,6 +513,7 @@ export const LiveWatch = () => {
           <GiftEffectOverlay gift={giftEffect} onFinished={() => setGiftEffect(null)} />
         </>
       )}
+      {dialog}
     </View>
   );
 };
@@ -319,6 +568,46 @@ const styles = StyleSheet.create({
   title: { color: '#fff', fontSize: 20, fontWeight: '800', textAlign: 'center' },
   sub: { color: 'rgba(255,255,255,0.7)', textAlign: 'center' },
   hint: { color: '#C0F93C', textAlign: 'center', marginTop: 12, fontSize: 12 },
+  joinBar: {
+    position: 'absolute',
+    left: 16,
+    right: 80,
+    zIndex: 20,
+  },
+  joinBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#C0F93C',
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 14,
+  },
+  joinBtnText: { color: '#111', fontWeight: '800', fontSize: 14 },
+  joinPending: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(0,0,0,0.65)',
+    borderWidth: 1,
+    borderColor: 'rgba(192,249,60,0.45)',
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 14,
+  },
+  joinPendingText: { color: '#C0F93C', fontWeight: '700', fontSize: 13 },
+  leaveJoinBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(255,45,85,0.85)',
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 14,
+  },
+  leaveJoinText: { color: '#fff', fontWeight: '800', fontSize: 14 },
   giftFab: {
     position: 'absolute',
     right: 16,
@@ -358,4 +647,16 @@ const styles = StyleSheet.create({
   giftName: { color: '#fff', fontWeight: '700', fontSize: 12, textAlign: 'center' },
   realTag: { color: '#C0F93C', fontSize: 10, fontWeight: '800', marginTop: 2 },
   giftPrice: { color: 'rgba(255,255,255,0.55)', fontSize: 11, marginTop: 4 },
+  realGiftRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#C0F93C',
+    borderRadius: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    marginBottom: 10,
+  },
+  realGiftRowTitle: { color: '#111', fontWeight: '800', fontSize: 14 },
+  realGiftRowSub: { color: 'rgba(0,0,0,0.65)', fontSize: 11, marginTop: 1 },
 });

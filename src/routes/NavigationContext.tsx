@@ -31,7 +31,9 @@ export type ScreenName =
   | "Groups"
   | "GroupChat"
   | "LiveWatch"
-  | "GiftProfile";
+  | "GiftProfile"
+  | "RealGifts"
+  | "Admin";
 
 interface NavigationContextType {
   currentScreen: ScreenName;

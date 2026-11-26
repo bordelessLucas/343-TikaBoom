@@ -1,7 +1,12 @@
 /**
  * Escolhe o provedor de LIVE: LiveKit (preferido) → Daily (fallback).
  */
-import { isLiveKitConfigured, createLiveKitSession, joinLiveKitSession } from './livekitService';
+import {
+  isLiveKitConfigured,
+  createLiveKitSession,
+  joinLiveKitSession,
+  joinLiveKitAsGuest,
+} from './livekitService';
 import {
   isDailyConfigured,
   createDailyRoom,
@@ -94,6 +99,41 @@ export async function prepareViewerLiveRoom(params: {
   }
 
   throw new Error('Sala de LIVE indisponível para assistir.');
+}
+
+/** Viewer aprovado como convidado: publica câmera na mesma sala (grid multi-pessoa). */
+export async function prepareGuestLiveRoom(params: {
+  roomName: string;
+  roomUrl?: string;
+  provider?: LiveProviderName;
+  displayName: string;
+}): Promise<PreparedLiveRoom> {
+  const provider = params.provider || getPreferredLiveProvider();
+
+  if (provider === 'livekit' || (!params.roomUrl?.includes('daily.co') && isLiveKitConfigured())) {
+    const session = await joinLiveKitAsGuest({
+      roomName: params.roomName,
+      displayName: params.displayName,
+    });
+    return {
+      provider: 'livekit',
+      roomName: session.roomName,
+      roomUrl: session.url,
+      embedUrl: session.embedUrl,
+    };
+  }
+
+  if (params.roomUrl) {
+    // Daily Prebuilt: convidado entra com nome; câmera disponível no UI da sala
+    return {
+      provider: 'daily',
+      roomName: params.roomName,
+      roomUrl: params.roomUrl,
+      embedUrl: buildDailyEmbedUrl(params.roomUrl, params.displayName, true),
+    };
+  }
+
+  throw new Error('Sala de LIVE indisponível para convidado.');
 }
 
 export async function cleanupHostLiveRoom(provider: LiveProviderName, roomName: string) {

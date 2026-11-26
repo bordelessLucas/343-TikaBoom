@@ -27,6 +27,11 @@ export interface Post {
   description: string;
   hashtags: string[];
   isPrivate: boolean;
+  /** Som (música) escolhido na galeria de áudios */
+  soundId?: string;
+  soundTitle?: string;
+  soundArtist?: string;
+  soundUrl?: string;
   likes: number;
   comments: number;
   shares: number;
@@ -108,9 +113,25 @@ export interface LiveSession {
   roomName: string;
   roomUrl?: string;
   viewerCount: number;
+  /** 0 = sem limite (app usa teto alto); padrão 4 */
+  maxGuests: number;
   startedAt: number;
   endedAt?: number;
   provider: 'daily' | 'livekit' | 'local';
+}
+
+export type LiveGuestStatus = 'pending' | 'approved' | 'rejected' | 'left';
+
+export interface LiveGuest {
+  id: string;
+  liveId: string;
+  userId: string;
+  displayName: string;
+  username: string;
+  photoURL?: string;
+  status: LiveGuestStatus;
+  createdAt: number;
+  decidedAt?: number;
 }
 
 export interface Notification {

@@ -9,6 +9,7 @@ import { authService, UserProfile } from '../../services/authService';
 import { postsService, Post } from '../../services/postsService';
 import { usersService } from '../../services/usersService';
 import { messagesService } from '../../services/messagesService';
+import { realGiftService } from '../../services/realGiftService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { FollowersModal } from '../../components/FollowersModal/FollowersModal';
 import { PostGridThumb } from '../../components/PostGridThumb/PostGridThumb';
@@ -96,8 +97,11 @@ export const Profile = () => {
         }
     };
 
+    const followBusyRef = React.useRef(false);
+
     const handleFollow = async () => {
-        if (!profileData) return;
+        if (!profileData || followBusyRef.current) return;
+        followBusyRef.current = true;
 
         try {
             const currentUser = auth.currentUser;
@@ -105,33 +109,25 @@ export const Profile = () => {
 
             if (isFollowing) {
                 await usersService.unfollowUser(currentUser.uid, profileData.uid);
-                setIsFollowing(false);
-                setProfileData((prev) =>
-                    prev ? { ...prev, followers: Math.max(0, (prev.followers || 0) - 1) } : prev
-                );
                 Alert.alert('Sucesso', 'Você deixou de seguir este usuário');
             } else {
-                await usersService.followUser(currentUser.uid, profileData.uid);
-                setIsFollowing(true);
-                setProfileData((prev) =>
-                    prev ? { ...prev, followers: (prev.followers || 0) + 1 } : prev
-                );
-                
+                const created = await usersService.followUser(currentUser.uid, profileData.uid);
+
                 // Criar chat automaticamente ao seguir
                 try {
                     await messagesService.getOrCreateChat(currentUser.uid, profileData.uid);
-                    console.log('✅ Chat criado automaticamente ao seguir');
                 } catch (error) {
                     console.warn('⚠️ Não foi possível criar chat automaticamente:', error);
                 }
-                
-                Alert.alert('Sucesso', 'Agora você está seguindo este usuário!');
-            }
 
-            // Recarregar perfil para atualizar contadores
-            await loadProfile();
+                if (created) Alert.alert('Sucesso', 'Agora você está seguindo este usuário!');
+            }
         } catch (error: any) {
             Alert.alert('Erro', error.message || 'Não foi possível seguir/deixar de seguir');
+        } finally {
+            // Sempre re-sincroniza estado e contadores com o banco
+            await loadProfile();
+            followBusyRef.current = false;
         }
     };
 
@@ -309,8 +305,22 @@ export const Profile = () => {
                             <MaterialIcons name="send" size={18} color="#FFFFFF" />
                             <Text style={styles.messageButtonText}>Mensagem</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={styles.iconButton}>
-                            <MaterialIcons name="arrow-downward" size={20} color="#FFFFFF" />
+                        <TouchableOpacity
+                            style={styles.iconButton}
+                            onPress={async () => {
+                                await realGiftService.setEntry({
+                                    recipient: {
+                                        id: profileData.uid,
+                                        name: profileData.displayName || profileData.username,
+                                        username: profileData.username,
+                                        photoURL: profileData.photoURL,
+                                    },
+                                    backTo: 'Profile',
+                                });
+                                navigate('RealGifts');
+                            }}
+                        >
+                            <MaterialIcons name="card-giftcard" size={20} color="#C0F93C" />
                         </TouchableOpacity>
                     </View>
 

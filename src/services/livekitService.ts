@@ -28,7 +28,9 @@ export function isLiveKitConfigured(): boolean {
 export async function createLiveKitSession(params: {
   roomName: string;
   displayName: string;
-  asHost: boolean;
+  asHost?: boolean;
+  /** Convidado aprovado: publica câmera na mesma sala */
+  asGuest?: boolean;
 }): Promise<LiveKitSession> {
   if (!isLiveKitConfigured()) {
     throw new Error(
@@ -40,7 +42,8 @@ export async function createLiveKitSession(params: {
     body: {
       roomName: params.roomName,
       displayName: params.displayName,
-      asHost: params.asHost,
+      asHost: Boolean(params.asHost),
+      asGuest: Boolean(params.asGuest),
     },
   });
 
@@ -65,12 +68,20 @@ export async function createLiveKitSession(params: {
   };
 }
 
-/** Join viewer na mesma room */
+/** Join viewer na mesma room (só assiste) */
 export async function joinLiveKitSession(params: {
   roomName: string;
   displayName: string;
 }): Promise<LiveKitSession> {
-  return createLiveKitSession({ ...params, asHost: false });
+  return createLiveKitSession({ ...params, asHost: false, asGuest: false });
+}
+
+/** Convidado aprovado: entra com câmera */
+export async function joinLiveKitAsGuest(params: {
+  roomName: string;
+  displayName: string;
+}): Promise<LiveKitSession> {
+  return createLiveKitSession({ ...params, asHost: false, asGuest: true });
 }
 
 export function buildLiveKitEmbedUrl(liveKitUrl: string, token: string): string {

@@ -12,12 +12,19 @@ type CreateLiveInput = {
   roomName: string;
   roomUrl?: string;
   provider?: LiveSession['provider'];
+  /** 0 = ilimitado (até teto do app); padrão 4 */
+  maxGuests?: number;
 };
 
 export const livesService = {
   async createLive(input: CreateLiveInput): Promise<LiveSession> {
     const user = auth.currentUser;
     if (!user) throw new Error('Faça login para iniciar uma LIVE.');
+
+    const maxGuests =
+      typeof input.maxGuests === 'number'
+        ? Math.max(0, Math.min(99, Math.floor(input.maxGuests)))
+        : 4;
 
     const { data, error } = await supabase
       .from('lives')
@@ -31,6 +38,7 @@ export const livesService = {
         room_name: input.roomName,
         room_url: input.roomUrl || null,
         viewer_count: 0,
+        max_guests: maxGuests,
         provider: input.provider || 'local',
       })
       .select('*')

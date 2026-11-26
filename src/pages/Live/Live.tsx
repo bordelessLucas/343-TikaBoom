@@ -105,6 +105,7 @@ export const Live = () => {
                     roomName: r.name,
                     roomUrl: r.url,
                     viewerCount: 0,
+                    maxGuests: 4,
                     startedAt: Date.now(),
                     provider: 'daily' as const,
                 }));

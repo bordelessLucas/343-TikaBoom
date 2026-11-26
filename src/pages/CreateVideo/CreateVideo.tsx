@@ -42,6 +42,11 @@ import {
 } from '../../services/deepArEffects';
 import { livesService } from '../../services/livesService';
 import {
+    liveGuestsService,
+    effectiveGuestLimit,
+} from '../../services/liveGuestsService';
+import type { LiveGuest } from '../../types/models';
+import {
     prepareHostLiveRoom,
     cleanupHostLiveRoom,
     isAnyLiveProviderConfigured,
@@ -50,6 +55,9 @@ import {
 import { LiveRoomWebView } from '../../components/LiveRoom/LiveRoomWebView';
 import { styles } from './CreateVideo.styles';
 import { useSafePad } from '../../hooks/useSafePad';
+import { SoundPicker } from '../../components/SoundPicker/SoundPicker';
+import type { SoundTrack } from '../../lib/soundCatalog';
+import { createTrackPlayer, type TrackPlayer } from '../../services/soundService';
 
 /** Preview de foto ou vídeo (local) */
 function MediaPreview({
@@ -105,12 +113,14 @@ type TimerDelay = 0 | 3 | 5 | 10;
 type VideoDuration = 15 | 60 | 600; // 15s, 60s, 10min (600s)
 type CaptureMode = 'video' | 'photo';
 
-type CameraPanel = 'filters' | 'beauty' | 'effects' | 'settings' | null;
+type CameraPanel = 'filters' | 'beauty' | 'effects' | 'settings' | 'guests' | null;
 
 interface CapturedMedia {
     id: string;
     uri: string;
     type: 'photo' | 'video';
+    /** Som da galeria usado durante a gravação */
+    sound?: SoundTrack;
     timestamp: number;
     duration?: number; // Para vídeos
 }
@@ -183,7 +193,11 @@ export const CreateVideo = () => {
     const [liveProvider, setLiveProvider] = useState<LiveProviderName>('local');
     const [liveRoomName, setLiveRoomName] = useState<string | null>(null);
     const [liveStarting, setLiveStarting] = useState(false);
+    const [maxGuests, setMaxGuests] = useState(4);
+    const [liveGuests, setLiveGuests] = useState<LiveGuest[]>([]);
     const [deepArRemountKey, setDeepArRemountKey] = useState(0);
+    /** Durante foto/gravação usa CameraView nativa (DeepAR WebView não grava) */
+    const [nativeCaptureLock, setNativeCaptureLock] = useState(false);
     const liveTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
     
@@ -195,6 +209,17 @@ export const CreateVideo = () => {
     const [postHashtags, setPostHashtags] = useState('');
     const [isPrivatePost, setIsPrivatePost] = useState(false);
     const [posts, setPosts] = useState<Post[]>([]);
+    const [selectedSound, setSelectedSound] = useState<SoundTrack | null>(null);
+    const [showSoundPicker, setShowSoundPicker] = useState(false);
+    const soundPlayerRef = useRef<TrackPlayer | null>(null);
+
+    // libera o player da trilha ao sair da tela
+    useEffect(() => {
+        return () => {
+            soundPlayerRef.current?.release();
+            soundPlayerRef.current = null;
+        };
+    }, []);
 
     const cameraGranted = Boolean(permission?.granted || cachedCameraGranted);
     if (permission?.granted) {
@@ -251,6 +276,61 @@ export const CreateVideo = () => {
         };
     }, [isLiveOn]);
 
+    // Fila de pedidos / convidados em tempo real (host)
+    useEffect(() => {
+        if (!isLiveOn || !activeLiveId) {
+            setLiveGuests([]);
+            return;
+        }
+        if (activeLiveId.startsWith('daily_') || activeLiveId.startsWith('lk_')) {
+            return;
+        }
+        return liveGuestsService.subscribeLiveGuests(activeLiveId, setLiveGuests);
+    }, [isLiveOn, activeLiveId]);
+
+    const pendingGuests = liveGuests.filter((g) => g.status === 'pending');
+    const approvedGuests = liveGuests.filter((g) => g.status === 'approved');
+    const guestLimit = effectiveGuestLimit(maxGuests);
+
+    const handleAcceptGuest = async (guest: LiveGuest) => {
+        if (!activeLiveId) return;
+        try {
+            await liveGuestsService.accept(activeLiveId, guest.userId, maxGuests);
+        } catch (e: any) {
+            Alert.alert('Convidados', e?.message || 'Não foi possível aceitar');
+        }
+    };
+
+    const handleRejectGuest = async (guest: LiveGuest) => {
+        if (!activeLiveId) return;
+        try {
+            await liveGuestsService.reject(activeLiveId, guest.userId);
+        } catch (e: any) {
+            Alert.alert('Convidados', e?.message || 'Não foi possível recusar');
+        }
+    };
+
+    const handleRemoveGuest = async (guest: LiveGuest) => {
+        if (!activeLiveId) return;
+        try {
+            await liveGuestsService.removeGuest(activeLiveId, guest.userId);
+        } catch (e: any) {
+            Alert.alert('Convidados', e?.message || 'Não foi possível remover');
+        }
+    };
+
+    const bumpMaxGuests = async (delta: number) => {
+        const next = Math.max(0, Math.min(99, maxGuests + delta));
+        setMaxGuests(next);
+        if (activeLiveId && !activeLiveId.startsWith('daily_') && !activeLiveId.startsWith('lk_')) {
+            try {
+                await liveGuestsService.setMaxGuests(activeLiveId, next);
+            } catch (e: any) {
+                Alert.alert('Limite', e?.message || 'Não foi possível salvar o limite');
+            }
+        }
+    };
+
     const openLiveMode = () => {
         if (isRecordingRef.current) {
             Alert.alert('Gravação', 'Pare a gravação antes de ir para a LIVE.');
@@ -292,6 +372,8 @@ export const CreateVideo = () => {
             setLiveRoomUrl(null);
             setLiveRoomName(null);
             setLiveProvider('local');
+            setLiveGuests([]);
+            setLivePanel(null);
             setDeepArFailed(false);
             setDeepArRemountKey((k) => k + 1);
             Alert.alert('LIVE', 'Transmissão encerrada. Efeitos AR de volta.');
@@ -351,8 +433,10 @@ export const CreateVideo = () => {
                     roomName: prepared.roomName,
                     roomUrl: prepared.roomUrl,
                     provider: prepared.provider,
+                    maxGuests,
                 });
                 sessionId = session.id;
+                if (typeof session.maxGuests === 'number') setMaxGuests(session.maxGuests);
             } catch (fsErr: any) {
                 console.warn(
                     'Lives no banco indisponíveis, seguindo só com o provedor:',
@@ -396,6 +480,7 @@ export const CreateVideo = () => {
         }
 
         try {
+            soundPlayerRef.current?.pause();
             if (cameraRef.current.stopRecording) {
                 cameraRef.current.stopRecording();
             } else {
@@ -604,6 +689,10 @@ export const CreateVideo = () => {
                 description: postDescription.trim(),
                 hashtags,
                 isPrivate: isPrivatePost,
+                soundId: mediaToPublish.sound?.id,
+                soundTitle: mediaToPublish.sound?.title,
+                soundArtist: mediaToPublish.sound?.artist,
+                soundUrl: mediaToPublish.sound?.url,
             });
 
             // Salvar também no AsyncStorage para compatibilidade
@@ -730,15 +819,17 @@ export const CreateVideo = () => {
     };
 
     const startRecording = async () => {
-        if (!cameraRef.current || isRecordingRef.current) {
-            return;
-        }
-        if (!cameraReady) {
-            Alert.alert('Câmera', 'Aguarde a câmera ficar pronta e tente de novo.');
+        if (isRecordingRef.current) {
             return;
         }
 
         try {
+            await ensureNativeCamera();
+            if (!cameraRef.current) {
+                Alert.alert('Câmera', 'Aguarde a câmera ficar pronta e tente de novo.');
+                return;
+            }
+
             isRecordingRef.current = true;
             setIsRecording(true);
             setRecordingTime(0);
@@ -753,14 +844,24 @@ export const CreateVideo = () => {
             });
             recordingPromiseRef.current = recordingPromise;
 
+            // Toca a música escolhida enquanto grava
+            const soundUsed = selectedSound;
+            if (soundUsed) {
+                soundPlayerRef.current?.release();
+                soundPlayerRef.current = createTrackPlayer(soundUsed.url, { loop: true });
+                soundPlayerRef.current.play(true);
+            }
+
             const video = await recordingPromise;
             const finalDuration = recordingTimeRef.current || 1;
+            soundPlayerRef.current?.pause();
 
             if (video?.uri) {
                 const mediaData: CapturedMedia = {
                     id: `video_${Date.now()}`,
                     uri: video.uri,
                     type: 'video',
+                    sound: soundUsed ?? undefined,
                     timestamp: Date.now(),
                     duration: finalDuration,
                 };
@@ -785,20 +886,32 @@ export const CreateVideo = () => {
                 console.warn('Gravação interrompida:', errorMessage);
             }
         } finally {
+            soundPlayerRef.current?.release();
+            soundPlayerRef.current = null;
             isRecordingRef.current = false;
             setIsRecording(false);
             recordingPromiseRef.current = null;
             setRecordingTime(0);
             recordingTimeRef.current = 0;
+            setNativeCaptureLock(false);
         }
     };
 
+    const ensureNativeCamera = async () => {
+        if (!deepArEnabled || nativeCaptureLock || isRecording) return;
+        setNativeCaptureLock(true);
+        setCameraReady(false);
+        await new Promise((r) => setTimeout(r, 700));
+    };
+
     const takePicture = async () => {
-        if (!cameraRef.current) {
-            return;
-        }
-        
         try {
+            await ensureNativeCamera();
+            if (!cameraRef.current) {
+                Alert.alert('Câmera', 'Aguarde a câmera ficar pronta e tente de novo.');
+                return;
+            }
+
             console.log('📸 Tirando foto...');
             
             const photo = await cameraRef.current.takePictureAsync({
@@ -822,6 +935,8 @@ export const CreateVideo = () => {
         } catch (error: any) {
             console.error('❌ Erro:', error);
             Alert.alert('Erro', 'Erro ao tirar foto');
+        } finally {
+            setNativeCaptureLock(false);
         }
     };
 
@@ -874,6 +989,7 @@ export const CreateVideo = () => {
             setActiveLiveId(null);
             setLiveRoomUrl(null);
             setLiveRoomName(null);
+            setLiveGuests([]);
         }
         setCreateMode('create');
         navigate('Home');
@@ -1001,15 +1117,119 @@ export const CreateVideo = () => {
                                     onClose={() => setLivePanel(null)}
                                 />
                             )}
+                            {livePanel === 'guests' && (
+                                <View style={styles.liveGuestsPanel}>
+                                    <View style={styles.liveSettingsHeader}>
+                                        <Text style={styles.liveSettingsTitle}>
+                                            Convidados · {approvedGuests.length}/{maxGuests === 0 ? '∞' : guestLimit}
+                                        </Text>
+                                        <TouchableOpacity onPress={() => setLivePanel(null)}>
+                                            <Text style={styles.livePanelClose}>×</Text>
+                                        </TouchableOpacity>
+                                    </View>
+
+                                    <View style={styles.liveGuestLimitRow}>
+                                        <Text style={styles.liveSettingsLabel}>Limite (0 = ilimitado)</Text>
+                                        <View style={styles.liveGuestLimitControls}>
+                                            <TouchableOpacity
+                                                style={styles.liveGuestLimitBtn}
+                                                onPress={() => bumpMaxGuests(-1)}
+                                            >
+                                                <Text style={styles.liveGuestLimitBtnText}>−</Text>
+                                            </TouchableOpacity>
+                                            <Text style={styles.liveSettingsValue}>
+                                                {maxGuests === 0 ? '∞' : maxGuests}
+                                            </Text>
+                                            <TouchableOpacity
+                                                style={styles.liveGuestLimitBtn}
+                                                onPress={() => bumpMaxGuests(1)}
+                                            >
+                                                <Text style={styles.liveGuestLimitBtnText}>+</Text>
+                                            </TouchableOpacity>
+                                        </View>
+                                    </View>
+
+                                    <Text style={styles.liveGuestSectionLabel}>
+                                        Pedidos ({pendingGuests.length})
+                                    </Text>
+                                    {pendingGuests.length === 0 ? (
+                                        <Text style={styles.liveGuestEmpty}>Nenhum pedido agora</Text>
+                                    ) : (
+                                        pendingGuests.map((g) => (
+                                            <View key={g.id} style={styles.liveGuestRow}>
+                                                <View style={{ flex: 1 }}>
+                                                    <Text style={styles.liveGuestName} numberOfLines={1}>
+                                                        {g.displayName}
+                                                    </Text>
+                                                    <Text style={styles.liveGuestUser}>@{g.username}</Text>
+                                                </View>
+                                                <TouchableOpacity
+                                                    style={styles.liveGuestReject}
+                                                    onPress={() => handleRejectGuest(g)}
+                                                >
+                                                    <Text style={styles.liveGuestRejectText}>Recusar</Text>
+                                                </TouchableOpacity>
+                                                <TouchableOpacity
+                                                    style={styles.liveGuestAccept}
+                                                    onPress={() => handleAcceptGuest(g)}
+                                                >
+                                                    <Text style={styles.liveGuestAcceptText}>Aceitar</Text>
+                                                </TouchableOpacity>
+                                            </View>
+                                        ))
+                                    )}
+
+                                    <Text style={[styles.liveGuestSectionLabel, { marginTop: 10 }]}>
+                                        No ar ({approvedGuests.length})
+                                    </Text>
+                                    {approvedGuests.length === 0 ? (
+                                        <Text style={styles.liveGuestEmpty}>Ninguém no grid ainda</Text>
+                                    ) : (
+                                        approvedGuests.map((g) => (
+                                            <View key={g.id} style={styles.liveGuestRow}>
+                                                <View style={{ flex: 1 }}>
+                                                    <Text style={styles.liveGuestName} numberOfLines={1}>
+                                                        {g.displayName}
+                                                    </Text>
+                                                    <Text style={styles.liveGuestUser}>@{g.username}</Text>
+                                                </View>
+                                                <TouchableOpacity
+                                                    style={styles.liveGuestReject}
+                                                    onPress={() => handleRemoveGuest(g)}
+                                                >
+                                                    <Text style={styles.liveGuestRejectText}>Remover</Text>
+                                                </TouchableOpacity>
+                                            </View>
+                                        ))
+                                    )}
+                                </View>
+                            )}
                         </View>
                     )}
 
                     <View style={[styles.bottomControls, { paddingBottom: liveBottom }]}>
                         <View style={styles.liveActionRow}>
-                            <TouchableOpacity style={styles.liveActionBtn} onPress={exitCamera}>
-                                <Ionicons name="arrow-back" size={20} color="#FFF" />
-                                <Text style={styles.liveActionText}>Sair</Text>
-                            </TouchableOpacity>
+                            {isLiveOn ? (
+                                <TouchableOpacity
+                                    style={[
+                                        styles.liveActionBtn,
+                                        livePanel === 'guests' && styles.liveActionBtnActive,
+                                    ]}
+                                    onPress={() => toggleLivePanel('guests')}
+                                >
+                                    <Ionicons name="people" size={20} color="#FFF" />
+                                    <Text style={styles.liveActionText}>
+                                        {pendingGuests.length > 0
+                                            ? `Pedidos (${pendingGuests.length})`
+                                            : 'Convidados'}
+                                    </Text>
+                                </TouchableOpacity>
+                            ) : (
+                                <TouchableOpacity style={styles.liveActionBtn} onPress={exitCamera}>
+                                    <Ionicons name="arrow-back" size={20} color="#FFF" />
+                                    <Text style={styles.liveActionText}>Sair</Text>
+                                </TouchableOpacity>
+                            )}
                             <TouchableOpacity
                                 style={styles.liveActionBtn}
                                 onPress={() => setFacing((c) => (c === 'back' ? 'front' : 'back'))}
@@ -1089,36 +1309,54 @@ export const CreateVideo = () => {
     const topInset = safe.paddingTop;
     const bottomInset = Math.max(safe.insets.bottom, 10);
     const timerLabel = timerDelay === 0 ? '' : `${timerDelay}s`;
+    const useDeepAr = deepArEnabled && !isRecording && !nativeCaptureLock;
 
     return (
         <View style={styles.container}>
             <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
 
-            {/* Sem key dinâmica: remount no meio do recordAsync causa "Camera unmounted" */}
-            <CameraView
-                style={styles.camera}
-                facing={facing}
-                mode="video"
-                mute={false}
-                enableTorch={torchOn && facing === 'back'}
-                mirror={mirrorOn}
-                ref={cameraRef}
-                onCameraReady={() => setCameraReady(true)}
-                onMountError={(e) => {
-                    console.error('Erro ao montar câmera:', e);
-                    setCameraReady(true);
-                    Alert.alert(
-                        'Câmera',
-                        'Não foi possível abrir a câmera. Feche outros apps que usam a câmera e tente de novo.'
-                    );
-                }}
-            />
+            {useDeepAr ? (
+                <DeepARCamera
+                    key={`deepar-cam-${facing}-${deepArRemountKey}`}
+                    style={styles.camera}
+                    effectId={deepArEffectId}
+                    facing={facing === 'back' ? 'back' : 'front'}
+                    onReady={() => {
+                        setCameraReady(true);
+                        setDeepArFailed(false);
+                    }}
+                    onError={(msg) => {
+                        console.warn('DeepAR falhou na câmera, usando nativa:', msg);
+                        setDeepArFailed(true);
+                    }}
+                />
+            ) : (
+                <CameraView
+                    style={styles.camera}
+                    facing={facing}
+                    mode="video"
+                    // Com som da galeria escolhido, grava sem microfone (sem eco da música)
+                    mute={!!selectedSound}
+                    enableTorch={torchOn && facing === 'back'}
+                    mirror={mirrorOn}
+                    ref={cameraRef}
+                    onCameraReady={() => setCameraReady(true)}
+                    onMountError={(e) => {
+                        console.error('Erro ao montar câmera:', e);
+                        setCameraReady(true);
+                        Alert.alert(
+                            'Câmera',
+                            'Não foi possível abrir a câmera. Feche outros apps que usam a câmera e tente de novo.'
+                        );
+                    }}
+                />
+            )}
 
             <FilterOverlay
                 filterId={filterId}
                 beautyOn={beautyOn}
                 beauty={beautyConfig}
-                faceEffect={faceEffect}
+                faceEffect={useDeepAr ? 'none' : faceEffect}
                 facing={facing}
                 interactive={false}
             />
@@ -1129,9 +1367,24 @@ export const CreateVideo = () => {
                         <Ionicons name="arrow-back" size={26} color="#FFFFFF" />
                     </TouchableOpacity>
 
-                    <TouchableOpacity style={styles.addSoundButton} activeOpacity={0.85}>
+                    <TouchableOpacity
+                        style={styles.addSoundButton}
+                        activeOpacity={0.85}
+                        disabled={isRecording}
+                        onPress={() => setShowSoundPicker(true)}
+                    >
                         <MaterialIcons name="music-note" size={18} color="#FFFFFF" />
-                        <Text style={styles.addSoundText}>Adicionar som</Text>
+                        <Text style={styles.addSoundText} numberOfLines={1}>
+                            {selectedSound ? selectedSound.title : 'Adicionar som'}
+                        </Text>
+                        {selectedSound && !isRecording ? (
+                            <TouchableOpacity
+                                onPress={() => setSelectedSound(null)}
+                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                            >
+                                <MaterialIcons name="close" size={16} color="#FFFFFF" />
+                            </TouchableOpacity>
+                        ) : null}
                     </TouchableOpacity>
 
                     <TouchableOpacity style={styles.refreshButton} onPress={toggleCameraFacing}>
@@ -1168,10 +1421,36 @@ export const CreateVideo = () => {
                     <Text style={styles.sideOptionLabel}>Filtros</Text>
 
                     <TouchableOpacity
-                        style={[styles.sideOption, styles.sideOptionBg, (faceEffect !== 'none' || createPanel === 'effects') && styles.sideOptionActive]}
-                        onPress={() => toggleCreatePanel('effects')}
+                        style={[styles.sideOption, styles.sideOptionBg, selectedSound && styles.sideOptionActive]}
+                        disabled={isRecording}
+                        onPress={() => setShowSoundPicker(true)}
                     >
-                        <MaterialIcons name="auto-awesome" size={22} color={faceEffect !== 'none' || createPanel === 'effects' ? '#111' : '#FFF'} />
+                        <MaterialIcons name="library-music" size={22} color={selectedSound ? '#111' : '#FFF'} />
+                    </TouchableOpacity>
+                    <Text style={styles.sideOptionLabel}>Sons</Text>
+
+                    <TouchableOpacity
+                        style={[
+                            styles.sideOption,
+                            styles.sideOptionBg,
+                            (deepArEffectId !== 'none' || faceEffect !== 'none' || createPanel === 'effects') &&
+                                styles.sideOptionActive,
+                        ]}
+                        onPress={() => {
+                            setDeepArFailed(false);
+                            setDeepArRemountKey((k) => k + 1);
+                            toggleCreatePanel('effects');
+                        }}
+                    >
+                        <MaterialIcons
+                            name="auto-awesome"
+                            size={22}
+                            color={
+                                deepArEffectId !== 'none' || faceEffect !== 'none' || createPanel === 'effects'
+                                    ? '#111'
+                                    : '#FFF'
+                            }
+                        />
                     </TouchableOpacity>
 
                     <TouchableOpacity style={[styles.sideOption, styles.sideOptionBg]} onPress={clearAllFilters}>
@@ -1194,7 +1473,7 @@ export const CreateVideo = () => {
                 )}
 
                 {createPanel && (
-                    <View style={[styles.createSheet, { bottom: 160 + bottomInset }]}>
+                    <View style={[styles.createSheet, { bottom: 220 + bottomInset }]}>
                         {createPanel === 'filters' && (
                             <FilterPicker
                                 selectedId={filterId}
@@ -1216,17 +1495,72 @@ export const CreateVideo = () => {
                                 onClose={() => setCreatePanel(null)}
                             />
                         )}
-                        {createPanel === 'effects' && (
-                            <EffectsPanel
-                                selectedId={faceEffect}
-                                onSelect={applyFaceEffect}
-                                onClose={() => setCreatePanel(null)}
-                            />
-                        )}
+                        {createPanel === 'effects' &&
+                            (deepArEnabled ? (
+                                <DeepArEffectsPanel
+                                    selectedId={deepArEffectId}
+                                    onSelect={(id) => {
+                                        setDeepArEffectId(id);
+                                        if (id === 'none') setFaceEffect('none');
+                                    }}
+                                    onClose={() => setCreatePanel(null)}
+                                />
+                            ) : (
+                                <EffectsPanel
+                                    selectedId={faceEffect}
+                                    onSelect={applyFaceEffect}
+                                    onClose={() => setCreatePanel(null)}
+                                />
+                            ))}
                     </View>
                 )}
 
                 <View style={[styles.bottomControls, { paddingBottom: bottomInset }]}>
+                    <View style={styles.liveActionRow}>
+                        <TouchableOpacity
+                            style={[styles.liveActionBtn, createPanel === 'filters' && styles.liveActionBtnActive]}
+                            onPress={() => toggleCreatePanel('filters')}
+                        >
+                            <MaterialIcons name="filter-vintage" size={20} color="#FFF" />
+                            <Text style={styles.liveActionText}>Filtros</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                            style={[styles.liveActionBtn, createPanel === 'effects' && styles.liveActionBtnActive]}
+                            onPress={() => {
+                                setDeepArFailed(false);
+                                setDeepArRemountKey((k) => k + 1);
+                                toggleCreatePanel('effects');
+                            }}
+                        >
+                            <MaterialIcons name="auto-awesome" size={20} color="#FFF" />
+                            <Text style={styles.liveActionText}>Efeitos</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                            style={[styles.liveActionBtn, (beautyOn || createPanel === 'beauty') && styles.liveActionBtnActive]}
+                            onPress={() => {
+                                setBeautyOn(true);
+                                toggleCreatePanel('beauty');
+                            }}
+                        >
+                            <MaterialIcons name="auto-fix-high" size={20} color="#FFF" />
+                            <Text style={styles.liveActionText}>Beleza</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                            style={[styles.liveActionBtn, selectedSound && styles.liveActionBtnActive]}
+                            disabled={isRecording}
+                            onPress={() => setShowSoundPicker(true)}
+                        >
+                            <MaterialIcons name="library-music" size={20} color={selectedSound ? '#C0F93C' : '#FFF'} />
+                            <Text style={styles.liveActionText} numberOfLines={1}>
+                                {selectedSound ? selectedSound.title : 'Sons'}
+                            </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity style={styles.liveActionBtn} onPress={clearAllFilters}>
+                            <MaterialIcons name="block" size={20} color="#FF6B6B" />
+                            <Text style={[styles.liveActionText, { color: '#FF6B6B' }]}>Limpar</Text>
+                        </TouchableOpacity>
+                    </View>
+
                     <ScrollView
                         horizontal
                         showsHorizontalScrollIndicator={false}
@@ -1514,6 +1848,14 @@ export const CreateVideo = () => {
 
                     {/* Form */}
                     <View style={styles.publishForm}>
+                        {mediaToPublish?.sound ? (
+                            <View style={styles.publishSoundRow}>
+                                <MaterialIcons name="music-note" size={18} color="#C0F93C" />
+                                <Text style={styles.publishSoundText} numberOfLines={1}>
+                                    {mediaToPublish.sound.title} · {mediaToPublish.sound.artist}
+                                </Text>
+                            </View>
+                        ) : null}
                         {/* Título */}
                         <View style={styles.publishFormGroup}>
                             <Text style={styles.publishLabel}>Título *</Text>
@@ -1606,6 +1948,20 @@ export const CreateVideo = () => {
                     </ScrollView>
                 </KeyboardAvoidingView>
             </Modal>
+
+            <SoundPicker
+                visible={showSoundPicker}
+                selectedId={selectedSound?.id}
+                onClose={() => setShowSoundPicker(false)}
+                onSelect={(track) => {
+                    setSelectedSound(track);
+                    setShowSoundPicker(false);
+                }}
+                onClear={() => {
+                    setSelectedSound(null);
+                    setShowSoundPicker(false);
+                }}
+            />
         </View>
     );
 };

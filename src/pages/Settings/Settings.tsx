@@ -6,6 +6,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useNavigation } from '../../routes/NavigationContext';
 import { auth, supabase } from '../../lib/supabase';
 import { authService } from '../../services/authService';
+import { realGiftService } from '../../services/realGiftService';
+import { adminService } from '../../services/adminService';
 import { styles } from './Settings.styles';
 import { useSafePad } from '../../hooks/useSafePad';
 
@@ -38,6 +40,11 @@ export const Settings = () => {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+
+  useEffect(() => {
+    adminService.isAdmin(true).then(setIsAdmin);
+  }, []);
 
   useEffect(() => {
     (async () => {
@@ -328,7 +335,27 @@ export const Settings = () => {
             subtitle="Cadastro para receber presentes na live"
             onPress={() => navigate('GiftProfile')}
           />
+          <SettingItem
+            icon="redeem"
+            title="Galeria de Presentes Reais"
+            subtitle="Camisa, calça, tênis e mais — envie para amigos"
+            onPress={async () => {
+              await realGiftService.setEntry({ backTo: 'Settings' });
+              navigate('RealGifts');
+            }}
+          />
         </SettingSection>
+
+        {isAdmin && (
+          <SettingSection title="Administração">
+            <SettingItem
+              icon="admin-panel-settings"
+              title="Painel do Admin"
+              subtitle="Presentes reais e músicas — vale para todos os usuários"
+              onPress={() => navigate('Admin')}
+            />
+          </SettingSection>
+        )}
 
         <SettingSection title="Conta">
           <SettingItem
