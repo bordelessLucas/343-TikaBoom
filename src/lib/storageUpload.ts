@@ -3,7 +3,7 @@ import { toByteArray } from 'base64-js';
 import { supabase } from './supabase';
 
 type UploadParams = {
-  bucket: 'media' | 'avatars' | 'sounds';
+  bucket: 'media' | 'avatars' | 'sounds' | 'catalog';
   path: string;
   uri: string;
   contentType: string;

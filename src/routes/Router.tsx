@@ -12,6 +12,8 @@ import { Live } from "../pages/Live/Live";
 import { Friends } from "../pages/Friends/Friends";
 import { Settings } from "../pages/Settings/Settings";
 import { Wallet } from "../pages/Wallet/Wallet";
+import { Deposit } from "../pages/Deposit/Deposit";
+import { Withdraw } from "../pages/Withdraw/Withdraw";
 import { StoriesCreate } from "../pages/StoriesCreate/StoriesCreate";
 import { StoriesViewer } from "../pages/StoriesViewer/StoriesViewer";
 import { Groups } from "../pages/Groups/Groups";
@@ -54,6 +56,10 @@ export const Router = () => {
         return <Settings />;
       case "Wallet":
         return <Wallet />;
+      case "Deposit":
+        return <Deposit />;
+      case "Withdraw":
+        return <Withdraw />;
       case "StoriesCreate":
         return <StoriesCreate />;
       case "StoriesViewer":

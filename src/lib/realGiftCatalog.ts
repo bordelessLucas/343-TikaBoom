@@ -27,6 +27,8 @@ export type RealGiftItem = {
   emoji: string;
   /** cor de fundo do card */
   swatch: string;
+  /** foto do produto (enviada pelo admin); sem foto usa emoji + cor */
+  imageUrl?: string | null;
 };
 
 export const REAL_GIFT_CATEGORIES: RealGiftCategory[] = [

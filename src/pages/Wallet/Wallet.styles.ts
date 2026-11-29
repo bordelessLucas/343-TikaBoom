@@ -1,220 +1,68 @@
 import { StyleSheet } from 'react-native';
+import { PAY } from '../../components/PayUi/PayUi';
 
 export const styles = StyleSheet.create({
-    container: {
-        flex: 1,
+    container: { flex: 1 },
+    scroll: { paddingHorizontal: 20, paddingBottom: 40 },
+
+    balanceLabel: { color: PAY.muted, fontSize: 14, fontWeight: '600' },
+    balanceValue: {
+        color: PAY.text,
+        fontSize: 46,
+        fontWeight: '800',
+        marginTop: 2,
+        fontVariant: ['tabular-nums'],
     },
-    header: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        paddingHorizontal: 20,
-        paddingTop: 12,
-        paddingBottom: 20,
-    },
-    backButton: {
-        padding: 5,
-    },
-    headerTitle: {
-        color: '#FFFFFF',
-        fontSize: 20,
-        fontWeight: 'bold',
-    },
-    scrollView: {
-        flex: 1,
-    },
-    balanceCard: {
-        marginHorizontal: 20,
-        marginBottom: 20,
-        borderRadius: 20,
-        overflow: 'hidden',
-        borderWidth: 1,
-        borderColor: 'rgba(111, 1, 117, 0.3)',
-    },
-    balanceCardGradient: {
-        padding: 24,
-    },
-    balanceLabel: {
-        color: 'rgba(255, 255, 255, 0.7)',
-        fontSize: 14,
-        marginBottom: 8,
-    },
-    balanceAmount: {
-        color: '#FFFFFF',
-        fontSize: 36,
-        fontWeight: 'bold',
-        marginBottom: 16,
-    },
-    balanceStats: {
-        flexDirection: 'row',
-        gap: 16,
-    },
-    balanceStatItem: {
+    reservedRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 },
+    reservedText: { color: PAY.warn, fontSize: 13, fontWeight: '600' },
+
+    actions: { flexDirection: 'row', gap: 12, marginTop: 22 },
+
+    sectionGap: { marginTop: 32 },
+
+    withdrawalRow: { gap: 10 },
+    withdrawalTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+    withdrawalAmount: { color: PAY.text, fontSize: 18, fontWeight: '800', fontVariant: ['tabular-nums'] },
+    withdrawalMeta: { color: PAY.muted, fontSize: 13 },
+    withdrawalReason: { color: PAY.danger, fontSize: 13, lineHeight: 18 },
+    cancelBtn: { alignSelf: 'flex-start', paddingVertical: 6 },
+    cancelText: { color: PAY.muted, fontSize: 13, fontWeight: '700' },
+    cancelTextConfirm: { color: PAY.danger },
+    listGap: { gap: 10 },
+
+    dayLabel: { color: PAY.faint, fontSize: 12, fontWeight: '800', marginTop: 18, marginBottom: 6 },
+    txRow: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 6,
-    },
-    balanceStatText: {
-        color: 'rgba(255, 255, 255, 0.8)',
-        fontSize: 12,
-    },
-    actionButtons: {
-        flexDirection: 'row',
         gap: 12,
-        paddingHorizontal: 20,
-        marginBottom: 24,
+        paddingVertical: 12,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: PAY.border,
     },
-    actionButton: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 8,
-        paddingVertical: 16,
-        borderRadius: 12,
-        borderWidth: 1,
-    },
-    addButton: {
-        backgroundColor: 'rgba(192, 249, 60, 0.25)',
-        borderColor: '#C0F93C',
-    },
-    withdrawButton: {
-        backgroundColor: 'rgba(255, 107, 107, 0.2)',
-        borderColor: 'rgba(255, 107, 107, 0.4)',
-    },
-    actionButtonText: {
-        color: '#FFFFFF',
-        fontSize: 16,
-        fontWeight: '600',
-    },
-    quickStats: {
-        flexDirection: 'row',
-        gap: 12,
-        paddingHorizontal: 20,
-        marginBottom: 24,
-    },
-    quickStatCard: {
-        flex: 1,
-        backgroundColor: 'rgba(255, 255, 255, 0.05)',
-        borderRadius: 12,
-        padding: 16,
-        alignItems: 'center',
-        borderWidth: 1,
-        borderColor: 'rgba(255, 255, 255, 0.1)',
-    },
-    quickStatValue: {
-        color: '#FFFFFF',
-        fontSize: 11,
-        fontWeight: 'bold',
-        marginTop: 8,
-        marginBottom: 4,
-    },
-    quickStatLabel: {
-        color: '#999',
-        fontSize: 11,
-    },
-    transactionsHeader: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        paddingHorizontal: 20,
-        marginBottom: 16,
-    },
-    transactionsTitle: {
-        color: '#FFFFFF',
-        fontSize: 18,
-        fontWeight: 'bold',
-    },
-    transactionsList: {
-        paddingHorizontal: 20,
-    },
-    transactionItem: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        paddingVertical: 16,
-        paddingHorizontal: 16,
-        backgroundColor: 'rgba(255, 255, 255, 0.05)',
-        borderRadius: 12,
-        marginBottom: 8,
-        borderWidth: 1,
-        borderColor: 'rgba(255, 255, 255, 0.1)',
-    },
-    transactionLeft: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        flex: 1,
-    },
-    transactionIconContainer: {
+    txIcon: {
         width: 40,
         height: 40,
-        borderRadius: 20,
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginRight: 12,
-    },
-    transactionInfo: {
-        flex: 1,
-    },
-    transactionDescription: {
-        color: '#FFFFFF',
-        fontSize: 15,
-        fontWeight: '600',
-        marginBottom: 4,
-    },
-    transactionDate: {
-        color: '#999',
-        fontSize: 12,
-    },
-    transactionRight: {
-        alignItems: 'flex-end',
-    },
-    transactionAmount: {
-        fontSize: 16,
-        fontWeight: 'bold',
-        marginBottom: 4,
-    },
-    pendingBadge: {
-        backgroundColor: 'rgba(255, 193, 7, 0.2)',
-        paddingHorizontal: 8,
-        paddingVertical: 2,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: 'rgba(255, 193, 7, 0.4)',
-    },
-    pendingText: {
-        color: '#FFC107',
-        fontSize: 10,
-        fontWeight: '600',
-    },
-    failedBadge: {
-        backgroundColor: 'rgba(255, 107, 107, 0.2)',
-        paddingHorizontal: 8,
-        paddingVertical: 2,
-        borderRadius: 8,
-        borderWidth: 1,
-        borderColor: 'rgba(255, 107, 107, 0.4)',
-    },
-    failedText: {
-        color: '#FF6B6B',
-        fontSize: 10,
-        fontWeight: '600',
-    },
-    emptyTransactions: {
+        borderRadius: 12,
+        backgroundColor: PAY.surfaceStrong,
         alignItems: 'center',
         justifyContent: 'center',
-        paddingVertical: 60,
-        paddingHorizontal: 20,
     },
-    emptyTransactionsText: {
-        color: '#FFFFFF',
-        fontSize: 16,
-        fontWeight: '600',
-        marginTop: 16,
+    txDesc: { color: PAY.text, fontSize: 15, fontWeight: '600' },
+    txTime: { color: PAY.faint, fontSize: 12, marginTop: 2 },
+    txAmount: { fontSize: 15, fontWeight: '800', fontVariant: ['tabular-nums'] },
+
+    empty: { alignItems: 'center', paddingVertical: 48, paddingHorizontal: 24, gap: 8 },
+    emptyIcon: {
+        width: 60,
+        height: 60,
+        borderRadius: 30,
+        backgroundColor: PAY.surfaceStrong,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginBottom: 4,
     },
-    emptyTransactionsSubtext: {
-        color: 'rgba(255, 255, 255, 0.6)',
-        fontSize: 14,
-        marginTop: 8,
-    },
+    emptyTitle: { color: PAY.text, fontSize: 17, fontWeight: '800', textAlign: 'center' },
+    emptyText: { color: PAY.muted, fontSize: 14, lineHeight: 20, textAlign: 'center' },
+
+    skeleton: { height: 56, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.07)', marginBottom: 10 },
 });

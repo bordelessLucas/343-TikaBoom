@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -19,6 +21,9 @@ import {
   type SoundTrack,
 } from '../../lib/soundCatalog';
 import { loadFavoriteSounds, saveFavoriteSounds, soundPreview } from '../../services/soundService';
+import { soundCatalogService, type CatalogSound } from '../../services/catalogService';
+import { SoundUploadForm } from '../SoundUploadForm/SoundUploadForm';
+import { auth } from '../../lib/supabase';
 
 const ACCENT = '#C0F93C';
 
@@ -38,7 +43,12 @@ export function SoundPicker({ visible, selectedId, onClose, onSelect, onClear }:
   const [favorites, setFavorites] = useState<string[]>([]);
   const [preview, setPreview] = useState(soundPreview.getState());
   // Biblioteca vem do servidor e atualiza sozinha quando o admin adiciona/remove músicas
-  const { tracks: catalog } = useSoundCatalog({ enabled: visible });
+  const { tracks: catalog, reload } = useSoundCatalog({ enabled: visible });
+  // 'upload' troca o conteúdo do próprio sheet (evita Modal dentro de Modal no iOS)
+  const [mode, setMode] = useState<'list' | 'upload'>('list');
+  const [notice, setNotice] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const myUid = auth.currentUser?.uid;
 
   useEffect(() => soundPreview.subscribe(setPreview), []);
 
@@ -47,8 +57,38 @@ export function SoundPicker({ visible, selectedId, onClose, onSelect, onClear }:
       loadFavoriteSounds().then(setFavorites);
     } else {
       soundPreview.stop();
+      setMode('list');
+      setConfirmDeleteId(null);
+      setNotice('');
     }
   }, [visible]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(''), 3200);
+    return () => clearTimeout(t);
+  }, [notice]);
+
+  const handleUploaded = () => {
+    setMode('list');
+    setTab('all');
+    setQuery('');
+    setNotice('Música adicionada ao catálogo de todos');
+    reload();
+  };
+
+  const handleDelete = async (track: CatalogSound) => {
+    setConfirmDeleteId(null);
+    soundPreview.stop();
+    try {
+      await soundCatalogService.remove(track);
+      if (selectedId === track.id) onClear?.();
+      setNotice('Música excluída');
+      reload();
+    } catch (e: any) {
+      setNotice(e?.message || 'Não foi possível excluir.');
+    }
+  };
 
   // libera o player ao desmontar
   useEffect(() => () => soundPreview.release(), []);
@@ -81,7 +121,9 @@ export function SoundPicker({ visible, selectedId, onClose, onSelect, onClear }:
     onClose();
   };
 
-  const renderItem = ({ item }: { item: SoundTrack }) => {
+  const renderItem = ({ item }: { item: CatalogSound }) => {
+    const isMine = !!myUid && item.createdBy === myUid;
+    const isConfirming = confirmDeleteId === item.id;
     const isPlaying = preview.playingId === item.id;
     const isLoading = preview.loadingId === item.id;
     const isSelected = selectedId === item.id;
@@ -116,27 +158,59 @@ export function SoundPicker({ visible, selectedId, onClose, onSelect, onClear }:
             {item.title}
           </Text>
           <Text style={styles.meta} numberOfLines={1}>
-            {[item.artist, item.duration > 0 ? formatSoundDuration(item.duration) : '']
+            {[
+              item.artist,
+              item.duration > 0 ? formatSoundDuration(item.duration) : '',
+              isMine ? 'Enviada por você' : item.storagePath?.startsWith('users/') && item.uploaderName ? `Enviada por ${item.uploaderName}` : '',
+            ]
               .filter(Boolean)
               .join(' · ')}
           </Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.iconBtn} onPress={() => toggleFavorite(item.id)} hitSlop={8}>
-          <MaterialIcons
-            name={isFav ? 'bookmark' : 'bookmark-border'}
-            size={24}
-            color={isFav ? ACCENT : 'rgba(255,255,255,0.7)'}
-          />
-        </TouchableOpacity>
+        {isConfirming ? (
+          <>
+            <TouchableOpacity style={styles.cancelMini} onPress={() => setConfirmDeleteId(null)}>
+              <Text style={styles.cancelMiniText}>Não</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.deleteBtn} onPress={() => handleDelete(item)} activeOpacity={0.85}>
+              <Text style={styles.useText}>Excluir</Text>
+            </TouchableOpacity>
+          </>
+        ) : (
+          <>
+            {isMine && (
+              <TouchableOpacity
+                style={styles.iconBtn}
+                onPress={() => setConfirmDeleteId(item.id)}
+                hitSlop={8}
+                accessibilityLabel={`Excluir ${item.title}`}
+              >
+                <MaterialIcons name="delete-outline" size={22} color="rgba(255,255,255,0.7)" />
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity
+              style={styles.iconBtn}
+              onPress={() => toggleFavorite(item.id)}
+              hitSlop={8}
+              accessibilityLabel={isFav ? 'Remover dos favoritos' : 'Favoritar'}
+            >
+              <MaterialIcons
+                name={isFav ? 'bookmark' : 'bookmark-border'}
+                size={24}
+                color={isFav ? ACCENT : 'rgba(255,255,255,0.7)'}
+              />
+            </TouchableOpacity>
 
-        <TouchableOpacity
-          style={[styles.useBtn, isSelected && styles.useBtnSelected]}
-          activeOpacity={0.85}
-          onPress={() => handleUse(item)}
-        >
-          <Text style={styles.useText}>{isSelected ? 'Em uso' : 'Usar'}</Text>
-        </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.useBtn, isSelected && styles.useBtnSelected]}
+              activeOpacity={0.85}
+              onPress={() => handleUse(item)}
+            >
+              <Text style={styles.useText}>{isSelected ? 'Em uso' : 'Usar'}</Text>
+            </TouchableOpacity>
+          </>
+        )}
       </View>
     );
   };
@@ -149,15 +223,49 @@ export function SoundPicker({ visible, selectedId, onClose, onSelect, onClear }:
       statusBarTranslucent
       onRequestClose={handleClose}
     >
-      <View style={styles.overlay}>
+      <KeyboardAvoidingView style={styles.overlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <TouchableOpacity style={styles.backdrop} activeOpacity={1} onPress={handleClose} />
         <View style={styles.sheet}>
           <View style={styles.handle} />
+          {mode === 'upload' ? (
+            <>
+              <View style={styles.header}>
+                <TouchableOpacity
+                  style={styles.headerBack}
+                  onPress={() => setMode('list')}
+                  hitSlop={10}
+                  accessibilityLabel="Voltar para a lista de sons"
+                >
+                  <MaterialIcons name="arrow-back" size={24} color="#fff" />
+                  <Text style={styles.headerTitle}>Enviar música</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={handleClose} hitSlop={10} accessibilityLabel="Fechar">
+                  <MaterialIcons name="close" size={26} color="#fff" />
+                </TouchableOpacity>
+              </View>
+              <SoundUploadForm onDone={handleUploaded} onCancel={() => setMode('list')} />
+            </>
+          ) : (
+            <>
           <View style={styles.header}>
             <Text style={styles.headerTitle}>Sons</Text>
-            <TouchableOpacity onPress={handleClose} hitSlop={10}>
-              <MaterialIcons name="close" size={26} color="#fff" />
-            </TouchableOpacity>
+            <View style={styles.headerActions}>
+              <TouchableOpacity
+                style={styles.addPill}
+                onPress={() => {
+                  soundPreview.stop();
+                  setMode('upload');
+                }}
+                activeOpacity={0.85}
+                accessibilityLabel="Adicionar música ao catálogo"
+              >
+                <MaterialIcons name="add" size={18} color="#111" />
+                <Text style={styles.addPillText}>Adicionar</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={handleClose} hitSlop={10} accessibilityLabel="Fechar">
+                <MaterialIcons name="close" size={26} color="#fff" />
+              </TouchableOpacity>
+            </View>
           </View>
 
           <View style={styles.searchBox}>
@@ -219,11 +327,24 @@ export function SoundPicker({ visible, selectedId, onClose, onSelect, onClear }:
                 <Text style={styles.emptyText}>
                   {tab === 'favorites' ? 'Nenhum som favoritado ainda' : 'Nenhum som encontrado'}
                 </Text>
+                {tab !== 'favorites' && (
+                  <TouchableOpacity style={styles.emptyCta} onPress={() => setMode('upload')} activeOpacity={0.85}>
+                    <Text style={styles.emptyCtaText}>Adicionar uma música</Text>
+                  </TouchableOpacity>
+                )}
               </View>
             }
           />
+            </>
+          )}
+          {!!notice && (
+            <View style={styles.notice} pointerEvents="none" accessibilityLiveRegion="polite">
+              <MaterialIcons name="check-circle" size={18} color={ACCENT} />
+              <Text style={styles.noticeText}>{notice}</Text>
+            </View>
+          )}
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -254,6 +375,46 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   headerTitle: { color: '#fff', fontSize: 18, fontWeight: '800' },
+  headerBack: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  addPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingLeft: 10,
+    paddingRight: 14,
+    paddingVertical: 8,
+    borderRadius: 18,
+    backgroundColor: ACCENT,
+  },
+  addPillText: { color: '#111', fontSize: 13, fontWeight: '800' },
+  cancelMini: { paddingHorizontal: 12, paddingVertical: 9, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.1)' },
+  cancelMiniText: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  deleteBtn: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: 18, backgroundColor: '#E5383B' },
+  emptyCta: {
+    marginTop: 6,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 18,
+    backgroundColor: 'rgba(192,249,60,0.16)',
+  },
+  emptyCtaText: { color: ACCENT, fontSize: 13, fontWeight: '800' },
+  notice: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    bottom: 22,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 14,
+    backgroundColor: '#242424',
+    borderWidth: 1,
+    borderColor: 'rgba(192,249,60,0.35)',
+  },
+  noticeText: { flex: 1, color: '#fff', fontSize: 13, fontWeight: '600' },
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',

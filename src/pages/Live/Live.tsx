@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
     View,
     FlatList,
-    Dimensions,
+    useWindowDimensions,
     Text,
     TouchableOpacity,
     Image,
@@ -20,7 +20,6 @@ import { livesService, LiveSession } from '../../services/livesService';
 import { listDailyRooms, isDailyConfigured } from '../../services/dailyService';
 import { styles } from './Live.styles';
 
-const { height } = Dimensions.get('window');
 const LIVE_ID_KEY = '@tikaboom_watching_live_id';
 const LIVE_ROOM_URL_KEY = '@tikaboom_watching_live_url';
 const LIVE_ROOM_NAME_KEY = '@tikaboom_watching_live_room';
@@ -48,8 +47,8 @@ interface Battle {
 const mockBattles: Battle[] = [
     {
         id: '1',
-        videoA: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
-        videoB: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4',
+        videoA: 'https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_1MB.mp4',
+        videoB: 'https://test-videos.co.uk/vids/jellyfish/mp4/h264/360/Jellyfish_360_10s_1MB.mp4',
         streamerA: { name: 'Maiara', handle: '@mai_live', color: '#ff2d6f' },
         streamerB: { name: 'Mateus', handle: '@mateus', color: '#37a0ff' },
         scoreA: 1240,
@@ -65,6 +64,7 @@ const mockBattles: Battle[] = [
 export const Live = () => {
     const { currentScreen, navigate } = useNavigation();
     const insets = useSafeAreaInsets();
+    const { height } = useWindowDimensions();
     // TopBar é absolute (tabs + submenu Lives/Batalhas) — lista precisa começar abaixo
     const topBarOffset = Math.max(insets.top, 8) + 108;
     const [activeTab, setActiveTab] = useState<'forYou' | 'lives'>('lives');

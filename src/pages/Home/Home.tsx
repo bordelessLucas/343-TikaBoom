@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { View, FlatList, Dimensions } from 'react-native';
+import { View, Text, FlatList, useWindowDimensions } from 'react-native';
 import { VideoItem } from '../../components/VideoItem/VideoItem';
 import { TopBar } from '../../components/TopBar/TopBar';
 import { useNavigation } from '../../routes/NavigationContext';
@@ -7,8 +7,6 @@ import { postsService, Post } from '../../services/postsService';
 import { stopAllSounds } from '../../services/soundService';
 import { styles } from './Home.styles';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-
-const { height } = Dimensions.get('window');
 
 interface FeedItem {
     id: string;
@@ -36,6 +34,12 @@ export const Home = () => {
     const [feedItems, setFeedItems] = useState<FeedItem[]>([]);
     const [loading, setLoading] = useState(true);
     const flatListRef = useRef<FlatList>(null);
+
+    // Cada vídeo ocupa exatamente a área visível do feed (medida no layout), em qualquer aparelho
+    const win = useWindowDimensions();
+    const [area, setArea] = useState<{ w: number; h: number } | null>(null);
+    const pageW = area?.w ?? win.width;
+    const pageH = area?.h ?? win.height;
 
     // Ao sair do feed, nenhuma música pode continuar tocando
     useEffect(() => {
@@ -174,32 +178,49 @@ export const Home = () => {
                 soundArtist={item.soundArtist}
                 userProfileImage={item.userProfileImage}
                 creatorProfileImage={item.creatorProfileImage}
+                pageWidth={pageW}
+                pageHeight={pageH}
             />
         );
     };
 
     return (
-        <View style={styles.container}>
+        <View
+            style={styles.container}
+            onLayout={(e) => {
+                const { width: w, height: h } = e.nativeEvent.layout;
+                setArea((prev) => (prev && Math.abs(prev.w - w) < 1 && Math.abs(prev.h - h) < 1 ? prev : { w, h }));
+            }}
+        >
             <TopBar activeTab={activeTab} onTabChange={handleTabChange} />
             <FlatList
                 ref={flatListRef}
                 data={feedItems}
+                extraData={`${pageW}x${pageH}`}
                 renderItem={renderItem}
                 keyExtractor={(item) => item.id}
                 refreshing={loading}
                 onRefresh={loadFeed}
                 pagingEnabled
                 showsVerticalScrollIndicator={false}
-                snapToInterval={height}
+                snapToInterval={pageH}
                 snapToAlignment="start"
                 decelerationRate="fast"
                 onViewableItemsChanged={onViewableItemsChanged}
                 viewabilityConfig={viewabilityConfig}
                 getItemLayout={(data, index) => ({
-                    length: height,
-                    offset: height * index,
+                    length: pageH,
+                    offset: pageH * index,
                     index,
                 })}
+                ListEmptyComponent={
+                    loading ? undefined : (
+                        <View style={[styles.empty, { height: pageH }]}>
+                            <Text style={styles.emptyTitle}>Ainda não tem vídeos por aqui</Text>
+                            <Text style={styles.emptyText}>Puxe para baixo para atualizar ou publique o primeiro.</Text>
+                        </View>
+                    )
+                }
             />
         </View>
     );

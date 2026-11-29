@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Dimensions, FlatList, Image, Alert, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialIcons } from '@expo/vector-icons';
-import * as ImagePicker from 'expo-image-picker';
+import { pickPhoto } from '../../lib/photoPicker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useNavigation } from '../../routes/NavigationContext';
 import { auth } from '../../lib/supabase';
@@ -166,26 +166,16 @@ export const MyProfile = () => {
 
     const handlePickImage = async () => {
         try {
-            const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-            if (status !== 'granted') {
-                Alert.alert('Permissão necessária', 'Precisamos de permissão para acessar suas fotos');
-                return;
-            }
+            // Tirar foto agora ou escolher da galeria
+            const photoUri = await pickPhoto({ aspect: [1, 1], title: 'Foto de perfil' });
 
-            const result = await ImagePicker.launchImageLibraryAsync({
-                mediaTypes: ImagePicker.MediaTypeOptions.Images,
-                allowsEditing: true,
-                aspect: [1, 1],
-                quality: 0.8,
-            });
-
-            if (!result.canceled && result.assets[0] && profileData) {
+            if (photoUri && profileData) {
                 const user = auth.currentUser;
                 if (!user) return;
 
                 setLoading(true);
                 try {
-                    await authService.uploadProfilePhoto(user.uid, result.assets[0].uri);
+                    await authService.uploadProfilePhoto(user.uid, photoUri);
                     await loadProfile();
                     Alert.alert('Sucesso!', 'Foto de perfil atualizada!');
                 } finally {

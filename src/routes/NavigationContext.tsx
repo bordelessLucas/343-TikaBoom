@@ -17,6 +17,8 @@ export type ScreenName =
   | "MyBets"
   | "ProfileConfig"
   | "Wallet"
+  | "Deposit"
+  | "Withdraw"
   | "Profile"
   | "Messages"
   | "CreateVideo"

@@ -96,6 +96,23 @@ export const walletService = {
     return Number(data ?? 0);
   },
 
+  /** Avisa quando o extrato do usuário muda (depósito confirmado, saque recusado etc.). */
+  subscribeChanges(onChange: () => void): () => void {
+    const user = auth.currentUser;
+    if (!user) return () => {};
+    const channel = supabase
+      .channel(`wallet_tx_${user.uid}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'wallet_transactions', filter: `user_id=eq.${user.uid}` },
+        () => onChange()
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  },
+
   async listTransactions(limit = 50): Promise<WalletTransaction[]> {
     const user = auth.currentUser;
     if (!user) return [];

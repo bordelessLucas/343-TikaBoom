@@ -38,6 +38,9 @@ interface VideoItemProps {
     soundTitle?: string;
     soundArtist?: string;
     onView?: () => void;
+    /** Tamanho real da área do feed (medido no layout). Sem isso usa o tamanho da janela. */
+    pageWidth?: number;
+    pageHeight?: number;
 }
 
 const { width, height } = Dimensions.get('window');
@@ -59,7 +62,9 @@ export const VideoItem = ({
     soundUrl,
     soundTitle,
     soundArtist,
-    onView
+    onView,
+    pageWidth,
+    pageHeight,
 }: VideoItemProps) => {
     const { navigate } = useNavigation();
     const insets = useSafeAreaInsets();
@@ -88,6 +93,38 @@ export const VideoItem = ({
         p.loop = true;
         p.muted = false;
     });
+
+    // Vídeo que não carrega (link quebrado, sem permissão, sem internet) não pode virar tela preta muda
+    const [videoFailed, setVideoFailed] = useState(false);
+    const [photoFailed, setPhotoFailed] = useState(false);
+    useEffect(() => {
+        if (isPhoto) return;
+        setVideoFailed(false);
+        let sub: { remove: () => void } | null = null;
+        try {
+            sub = player.addListener('statusChange', ({ status }) => {
+                if (status === 'error') setVideoFailed(true);
+                else if (status === 'readyToPlay') setVideoFailed(false);
+            });
+        } catch {
+            // listener indisponível: segue sem aviso de erro
+        }
+        return () => sub?.remove();
+    }, [player, videoUri, isPhoto]);
+
+    const retryMedia = () => {
+        if (isPhoto) {
+            setPhotoFailed(false);
+            return;
+        }
+        setVideoFailed(false);
+        try {
+            player.replace(videoUri);
+            if (isActive) player.play();
+        } catch {
+            setVideoFailed(true);
+        }
+    };
 
     useEffect(() => {
         if (isPhoto) return;
@@ -335,9 +372,19 @@ export const VideoItem = ({
     };
 
     return (
-        <View style={styles.container}>
+        <View
+            style={[
+                styles.container,
+                pageWidth && pageHeight ? { width: pageWidth, height: pageHeight } : null,
+            ]}
+        >
             {isPhoto ? (
-                <Image source={{ uri: videoUri }} style={styles.video} resizeMode="cover" />
+                <Image
+                    source={{ uri: videoUri }}
+                    style={styles.video}
+                    resizeMode="cover"
+                    onError={() => setPhotoFailed(true)}
+                />
             ) : (
                 <VideoView
                     player={player}
@@ -345,6 +392,19 @@ export const VideoItem = ({
                     contentFit="cover"
                     nativeControls={false}
                 />
+            )}
+
+            {(videoFailed || photoFailed) && (
+                <View style={styles.mediaError} accessibilityRole="alert">
+                    <MaterialIcons name="videocam-off" size={40} color="rgba(255,255,255,0.7)" />
+                    <Text style={styles.mediaErrorTitle}>
+                        {isPhoto ? 'Foto indisponível' : 'Vídeo indisponível'}
+                    </Text>
+                    <Text style={styles.mediaErrorText}>Não conseguimos carregar este conteúdo agora.</Text>
+                    <TouchableOpacity style={styles.mediaErrorBtn} onPress={retryMedia} accessibilityLabel="Tentar de novo">
+                        <Text style={styles.mediaErrorBtnText}>Tentar de novo</Text>
+                    </TouchableOpacity>
+                </View>
             )}
             
             {/* Botões de interação na lateral direita */}
@@ -470,6 +530,28 @@ const styles = StyleSheet.create({
         width: '100%',
         height: '100%',
     },
+    mediaError: {
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        paddingHorizontal: 40,
+        backgroundColor: '#0a0a1a',
+    },
+    mediaErrorTitle: { color: '#FFFFFF', fontSize: 18, fontWeight: '800', marginTop: 6 },
+    mediaErrorText: { color: 'rgba(255,255,255,0.65)', fontSize: 14, textAlign: 'center', lineHeight: 20 },
+    mediaErrorBtn: {
+        marginTop: 10,
+        paddingHorizontal: 20,
+        paddingVertical: 12,
+        borderRadius: 14,
+        backgroundColor: '#C0F93C',
+    },
+    mediaErrorBtnText: { color: '#111111', fontSize: 14, fontWeight: '800' },
     actionsContainer: {
         position: 'absolute',
         right: 12,

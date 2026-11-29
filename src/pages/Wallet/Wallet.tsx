@@ -1,304 +1,297 @@
-import React, { useEffect, useState } from 'react';
-import { walletService } from '../../services/walletService';
-import { View, Text, ScrollView, TouchableOpacity, FlatList, Alert } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Easing, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useNavigation } from '../../routes/NavigationContext';
-import { styles } from './Wallet.styles';
 import { useSafePad } from '../../hooks/useSafePad';
+import { walletService, type WalletTransaction } from '../../services/walletService';
+import { payoutService, type Withdrawal, type WithdrawalStatus } from '../../services/payoutService';
+import {
+    Button,
+    Chip,
+    Enter,
+    InlineError,
+    PAY,
+    PayHeader,
+    Press,
+    SectionTitle,
+    Surface,
+    money,
+    type Tone,
+} from '../../components/PayUi/PayUi';
+import { displayPixKey, pixKeyTypeLabel } from '../../lib/brPayments';
+import { styles } from './Wallet.styles';
 
-interface Transaction {
-    id: string;
-    type: 'deposit' | 'withdrawal' | 'earned' | 'spent';
-    amount: number;
-    description: string;
-    date: string;
-    status: 'completed' | 'pending' | 'failed';
+const TX_ICON: Record<WalletTransaction['type'], keyof typeof MaterialIcons.glyphMap> = {
+    deposit: 'south-west',
+    refund: 'undo',
+    earned: 'trending-up',
+    spend: 'shopping-bag',
+    withdrawal: 'north-east',
+};
+
+const TX_FALLBACK: Record<WalletTransaction['type'], string> = {
+    deposit: 'Depósito',
+    refund: 'Valor devolvido',
+    earned: 'Ganhos',
+    spend: 'Compra',
+    withdrawal: 'Saque',
+};
+
+const WD_STATUS: Record<WithdrawalStatus, { label: string; tone: Tone }> = {
+    pending: { label: 'Em análise', tone: 'warn' },
+    approved: { label: 'Aprovado', tone: 'accent' },
+    rejected: { label: 'Recusado', tone: 'danger' },
+    cancelled: { label: 'Cancelado', tone: 'neutral' },
+};
+
+function dayLabel(ts: number) {
+    const d = new Date(ts);
+    const today = new Date();
+    const yesterday = new Date();
+    yesterday.setDate(today.getDate() - 1);
+    if (d.toDateString() === today.toDateString()) return 'Hoje';
+    if (d.toDateString() === yesterday.toDateString()) return 'Ontem';
+    return d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long' });
+}
+
+const timeLabel = (ts: number) => new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+const shortDate = (ts: number) =>
+    new Date(ts).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' }).replace('.', '');
+
+function Skeleton() {
+    const pulse = useRef(new Animated.Value(0.4)).current;
+    useEffect(() => {
+        const loop = Animated.loop(
+            Animated.sequence([
+                Animated.timing(pulse, { toValue: 1, duration: 700, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+                Animated.timing(pulse, { toValue: 0.4, duration: 700, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
+            ])
+        );
+        loop.start();
+        return () => loop.stop();
+    }, [pulse]);
+    return (
+        <Animated.View style={{ opacity: pulse }} accessibilityLabel="Carregando">
+            {[0, 1, 2, 3].map((i) => (
+                <View key={i} style={styles.skeleton} />
+            ))}
+        </Animated.View>
+    );
 }
 
 export const Wallet = () => {
     const { navigate } = useNavigation();
     const safe = useSafePad();
-    const [balance, setBalance] = useState(0);
-    const [transactions, setTransactions] = useState<Transaction[]>([]);
-    const [loading, setLoading] = useState(true);
 
-    // Saldo e extrato reais (Supabase). Sem depósito, o saldo é R$ 0,00.
-    useEffect(() => {
-        let alive = true;
-        (async () => {
-            try {
-                const [cents, txs] = await Promise.all([
-                    walletService.getBalanceCents(),
-                    walletService.listTransactions(),
-                ]);
-                if (!alive) return;
-                setBalance(cents / 100);
-                setTransactions(
-                    txs.map((t) => ({
-                        id: t.id,
-                        type: t.type === 'spend' ? 'spent' : t.type === 'refund' ? 'deposit' : t.type,
-                        amount: Math.abs(t.amountCents) / 100,
-                        description: t.description || (t.type === 'deposit' ? 'Depósito' : 'Transação'),
-                        date: new Date(t.createdAt).toISOString(),
-                        status: 'completed',
-                    }))
-                );
-            } catch (e: any) {
-                console.warn('wallet load:', e?.message);
-            } finally {
-                if (alive) setLoading(false);
+    const [balance, setBalance] = useState(0);
+    const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
+    const [withdrawals, setWithdrawals] = useState<Withdrawal[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [refreshing, setRefreshing] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [confirmCancel, setConfirmCancel] = useState<string | null>(null);
+    const [cancelling, setCancelling] = useState<string | null>(null);
+    const alive = useRef(true);
+
+    const load = useCallback(async () => {
+        try {
+            const [cents, txs, wds] = await Promise.all([
+                walletService.getBalanceCents(),
+                walletService.listTransactions(),
+                payoutService.listMine(6).catch(() => [] as Withdrawal[]),
+            ]);
+            if (!alive.current) return;
+            setBalance(cents);
+            setTransactions(txs);
+            setWithdrawals(wds);
+            setError(null);
+        } catch (e: any) {
+            if (alive.current) setError(e?.message ?? 'Não foi possível carregar a carteira.');
+        } finally {
+            if (alive.current) {
+                setLoading(false);
+                setRefreshing(false);
             }
-        })();
-        return () => {
-            alive = false;
-        };
+        }
     }, []);
 
-    const totalEarned = transactions
-        .filter((t) => t.type === 'deposit' || t.type === 'earned')
-        .reduce((sum, t) => sum + t.amount, 0);
-    const totalSpent = transactions
-        .filter((t) => t.type === 'spent')
-        .reduce((sum, t) => sum + t.amount, 0);
+    useEffect(() => {
+        alive.current = true;
+        load();
+        // extrato e saques atualizam sozinhos (ex.: admin libera ou recusa um saque)
+        const offTx = walletService.subscribeChanges(load);
+        const offWd = payoutService.subscribeMine(load);
+        return () => {
+            alive.current = false;
+            offTx();
+            offWd();
+        };
+    }, [load]);
 
-    const formatCurrency = (value: number) => {
-        return new Intl.NumberFormat('pt-BR', {
-            style: 'currency',
-            currency: 'BRL',
-        }).format(value);
-    };
+    useEffect(() => {
+        if (!confirmCancel) return;
+        const t = setTimeout(() => setConfirmCancel(null), 4000);
+        return () => clearTimeout(t);
+    }, [confirmCancel]);
 
-    const formatDate = (dateString: string) => {
-        const date = new Date(dateString);
-        const today = new Date();
-        const yesterday = new Date(today);
-        yesterday.setDate(yesterday.getDate() - 1);
+    const reservedCents = useMemo(
+        () => withdrawals.filter((w) => w.status === 'pending').reduce((sum, w) => sum + w.amountCents, 0),
+        [withdrawals]
+    );
 
-        if (date.toDateString() === today.toDateString()) {
-            return 'Hoje';
-        } else if (date.toDateString() === yesterday.toDateString()) {
-            return 'Ontem';
-        } else {
-            return date.toLocaleDateString('pt-BR', {
-                day: '2-digit',
-                month: '2-digit',
-                year: 'numeric',
-            });
+    const groups = useMemo(() => {
+        const out: { label: string; items: WalletTransaction[] }[] = [];
+        for (const t of transactions) {
+            const label = dayLabel(t.createdAt);
+            const last = out[out.length - 1];
+            if (last && last.label === label) last.items.push(t);
+            else out.push({ label, items: [t] });
         }
-    };
+        return out;
+    }, [transactions]);
 
-    const getTransactionIcon = (type: string) => {
-        switch (type) {
-            case 'deposit':
-                return 'add-circle';
-            case 'withdrawal':
-                return 'remove-circle';
-            case 'earned':
-                return 'trending-up';
-            case 'spent':
-                return 'trending-down';
-            default:
-                return 'circle';
+    const cancelWithdrawal = async (id: string) => {
+        if (confirmCancel !== id) {
+            setConfirmCancel(id);
+            return;
         }
-    };
-
-    const getTransactionColor = (type: string) => {
-        switch (type) {
-            case 'deposit':
-            case 'earned':
-                return '#4CAF50';
-            case 'withdrawal':
-            case 'spent':
-                return '#FF6B6B';
-            default:
-                return '#999';
+        setCancelling(id);
+        setConfirmCancel(null);
+        try {
+            await payoutService.cancelWithdrawal(id);
+            await load();
+        } catch (e: any) {
+            setError(e?.message ?? 'Não foi possível cancelar o saque.');
+        } finally {
+            setCancelling(null);
         }
-    };
-
-    const handleAddMoney = () => {
-        Alert.alert(
-            'Adicionar Dinheiro',
-            'Escolha o método de pagamento:',
-            [
-                { text: 'Cancelar', style: 'cancel' },
-                { text: 'PIX', onPress: () => Alert.alert('Em desenvolvimento', 'Integração de pagamento em breve.') },
-                { text: 'Cartão', onPress: () => Alert.alert('Em desenvolvimento', 'Integração de pagamento em breve.') },
-            ]
-        );
-    };
-
-    const handleWithdraw = () => {
-        Alert.alert(
-            'Sacar Dinheiro',
-            'Escolha o método de saque:',
-            [
-                { text: 'Cancelar', style: 'cancel' },
-                { text: 'PIX', onPress: () => Alert.alert('Em desenvolvimento', 'Integração de saque em breve.') },
-                { text: 'Conta Bancária', onPress: () => Alert.alert('Em desenvolvimento', 'Integração de saque em breve.') },
-            ]
-        );
-    };
-
-    const handleViewDetails = (transaction: Transaction) => {
-        Alert.alert(
-            'Detalhes da Transação',
-            `Tipo: ${transaction.type === 'deposit' ? 'Depósito' : transaction.type === 'withdrawal' ? 'Saque' : transaction.type === 'earned' ? 'Ganhos' : 'Gastos'}\n` +
-            `Valor: ${formatCurrency(transaction.amount)}\n` +
-            `Descrição: ${transaction.description}\n` +
-            `Data: ${formatDate(transaction.date)}\n` +
-            `Status: ${transaction.status === 'completed' ? 'Concluído' : transaction.status === 'pending' ? 'Pendente' : 'Falhou'}`,
-            [{ text: 'OK' }]
-        );
-    };
-
-    const renderTransaction = ({ item }: { item: Transaction }) => {
-        const isPositive = item.type === 'deposit' || item.type === 'earned';
-        const iconColor = getTransactionColor(item.type);
-
-        return (
-            <TouchableOpacity
-                style={styles.transactionItem}
-                onPress={() => handleViewDetails(item)}
-            >
-                <View style={styles.transactionLeft}>
-                    <View style={[styles.transactionIconContainer, { backgroundColor: `${iconColor}20` }]}>
-                        <MaterialIcons name={getTransactionIcon(item.type) as any} size={24} color={iconColor} />
-                    </View>
-                    <View style={styles.transactionInfo}>
-                        <Text style={styles.transactionDescription}>{item.description}</Text>
-                        <Text style={styles.transactionDate}>{formatDate(item.date)}</Text>
-                    </View>
-                </View>
-                <View style={styles.transactionRight}>
-                    <Text style={[
-                        styles.transactionAmount,
-                        { color: isPositive ? '#4CAF50' : '#FF6B6B' }
-                    ]}>
-                        {isPositive ? '+' : '-'}{formatCurrency(Math.abs(item.amount))}
-                    </Text>
-                    {item.status === 'pending' && (
-                        <View style={styles.pendingBadge}>
-                            <Text style={styles.pendingText}>Pendente</Text>
-                        </View>
-                    )}
-                    {item.status === 'failed' && (
-                        <View style={styles.failedBadge}>
-                            <Text style={styles.failedText}>Falhou</Text>
-                        </View>
-                    )}
-                </View>
-            </TouchableOpacity>
-        );
     };
 
     return (
-        <LinearGradient
-            colors={['#28002b', '#1a1a2e', '#0a0a1a']}
-            style={styles.container}
-        >
-            {/* Header */}
-            <View style={[styles.header, { paddingTop: safe.paddingTop }]}>
-                <TouchableOpacity onPress={() => navigate('MyProfile')} style={styles.backButton}>
-                    <MaterialIcons name="arrow-back" size={24} color="#FFFFFF" />
-                </TouchableOpacity>
-                <Text style={styles.headerTitle}>Carteira</Text>
-                <View style={{ width: 24 }} />
-            </View>
+        <LinearGradient colors={['#28002b', '#1a1a2e', '#0a0a1a']} style={styles.container}>
+            <PayHeader title="Carteira" onBack={() => navigate('MyProfile')} paddingTop={safe.paddingTop} />
 
-            <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
-                {/* Balance Card */}
-                <View style={styles.balanceCard}>
-                    <LinearGradient
-                        colors={['rgba(111, 1, 117, 0.3)', 'rgba(111, 1, 117, 0.1)']}
-                        style={styles.balanceCardGradient}
-                    >
-                        <Text style={styles.balanceLabel}>Saldo Disponível</Text>
-                        <Text style={styles.balanceAmount}>{formatCurrency(balance)}</Text>
-                        <View style={styles.balanceStats}>
-                            <View style={styles.balanceStatItem}>
-                                <MaterialIcons name="trending-up" size={16} color="#4CAF50" />
-                                <Text style={styles.balanceStatText}>
-                                    Entradas: {formatCurrency(totalEarned)}
-                                </Text>
-                            </View>
-                            <View style={styles.balanceStatItem}>
-                                <MaterialIcons name="trending-down" size={16} color="#FF6B6B" />
-                                <Text style={styles.balanceStatText}>
-                                    Gastos: {formatCurrency(totalSpent)}
-                                </Text>
-                            </View>
+            <ScrollView
+                contentContainerStyle={styles.scroll}
+                showsVerticalScrollIndicator={false}
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        onRefresh={() => {
+                            setRefreshing(true);
+                            load();
+                        }}
+                        tintColor={PAY.accent}
+                    />
+                }
+            >
+                <Enter>
+                    <Text style={styles.balanceLabel}>Saldo disponível</Text>
+                    <Text style={styles.balanceValue} accessibilityLabel={`Saldo disponível ${money(balance)}`}>
+                        {money(balance)}
+                    </Text>
+                    {reservedCents > 0 && (
+                        <View style={styles.reservedRow}>
+                            <MaterialIcons name="schedule" size={15} color={PAY.warn} />
+                            <Text style={styles.reservedText}>{money(reservedCents)} reservado em saque em análise</Text>
                         </View>
-                    </LinearGradient>
-                </View>
+                    )}
 
-                {/* Action Buttons */}
-                <View style={styles.actionButtons}>
-                    <TouchableOpacity
-                        style={[styles.actionButton, styles.addButton]}
-                        onPress={handleAddMoney}
-                    >
-                        <MaterialIcons name="add-circle" size={28} color="#FFFFFF" />
-                        <Text style={styles.actionButtonText}>Adicionar</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                        style={[styles.actionButton, styles.withdrawButton]}
-                        onPress={handleWithdraw}
-                    >
-                        <MaterialIcons name="remove-circle" size={28} color="#FFFFFF" />
-                        <Text style={styles.actionButtonText}>Sacar</Text>
-                    </TouchableOpacity>
-                </View>
+                    <View style={styles.actions}>
+                        <Button label="Adicionar" icon="add" onPress={() => navigate('Deposit')} style={{ flex: 1 }} />
+                        <Button label="Sacar" icon="north-east" variant="outline" onPress={() => navigate('Withdraw')} style={{ flex: 1 }} />
+                    </View>
+                </Enter>
 
-                {/* Quick Stats */}
-                <View style={styles.quickStats}>
-                    <View style={styles.quickStatCard}>
-                        <MaterialIcons name="account-balance-wallet" size={24} color="#6F0175" />
-                        <Text style={styles.quickStatValue}>{formatCurrency(balance)}</Text>
-                        <Text style={styles.quickStatLabel}>Saldo</Text>
-                    </View>
-                    <View style={styles.quickStatCard}>
-                        <MaterialIcons name="attach-money" size={24} color="#4CAF50" />
-                        <Text style={styles.quickStatValue}>{formatCurrency(totalEarned)}</Text>
-                        <Text style={styles.quickStatLabel}>Total Entradas</Text>
-                    </View>
-                    <View style={styles.quickStatCard}>
-                        <MaterialIcons name="shopping-cart" size={24} color="#FF6B6B" />
-                        <Text style={styles.quickStatValue}>{formatCurrency(totalSpent)}</Text>
-                        <Text style={styles.quickStatLabel}>Total Gasto</Text>
-                    </View>
-                </View>
-
-                {/* Transactions Header */}
-                <View style={styles.transactionsHeader}>
-                    <Text style={styles.transactionsTitle}>Histórico de Transações</Text>
-                    <TouchableOpacity onPress={() => Alert.alert('Filtros', 'Filtros de transações em breve.')}>
-                        <MaterialIcons name="filter-list" size={24} color="#999" />
-                    </TouchableOpacity>
-                </View>
-
-                {/* Transactions List */}
-                {transactions.length > 0 ? (
-                    <View style={styles.transactionsList}>
-                        {transactions.map((transaction) => (
-                            <View key={transaction.id}>
-                                {renderTransaction({ item: transaction })}
-                            </View>
-                        ))}
-                    </View>
-                ) : (
-                    <View style={styles.emptyTransactions}>
-                        <MaterialIcons name="account-balance-wallet" size={48} color="rgba(255,255,255,0.3)" />
-                        <Text style={styles.emptyTransactionsText}>
-                            {loading ? 'Carregando...' : 'Nenhuma transação ainda'}
-                        </Text>
-                        <Text style={styles.emptyTransactionsSubtext}>
-                            {loading ? '' : 'Seus depósitos e gastos aparecerão aqui'}
-                        </Text>
+                {!!error && (
+                    <View style={{ marginTop: 20 }}>
+                        <InlineError message={error} />
                     </View>
                 )}
 
-                <View style={{ height: 100 }} />
+                {withdrawals.length > 0 && (
+                    <Enter delay={80} style={styles.sectionGap}>
+                        <SectionTitle>Saques</SectionTitle>
+                        <View style={styles.listGap}>
+                            {withdrawals.map((w) => {
+                                const st = WD_STATUS[w.status];
+                                return (
+                                    <Surface key={w.id} style={styles.withdrawalRow}>
+                                        <View style={styles.withdrawalTop}>
+                                            <Text style={styles.withdrawalAmount}>{money(w.amountCents)}</Text>
+                                            <Chip label={st.label} tone={st.tone} />
+                                        </View>
+                                        <Text style={styles.withdrawalMeta}>
+                                            Pix {pixKeyTypeLabel(w.pixKeyType)} {displayPixKey(w.pixKeyType, w.pixKey)} em {shortDate(w.createdAt)}
+                                        </Text>
+                                        {w.status === 'rejected' && !!w.rejectReason && (
+                                            <Text style={styles.withdrawalReason}>Motivo: {w.rejectReason}. O valor voltou para o seu saldo.</Text>
+                                        )}
+                                        {w.status === 'pending' && (
+                                            <Press
+                                                onPress={() => cancelWithdrawal(w.id)}
+                                                disabled={cancelling === w.id}
+                                                style={styles.cancelBtn}
+                                                accessibilityLabel="Cancelar saque"
+                                            >
+                                                <Text style={[styles.cancelText, confirmCancel === w.id && styles.cancelTextConfirm]}>
+                                                    {cancelling === w.id
+                                                        ? 'Cancelando'
+                                                        : confirmCancel === w.id
+                                                          ? 'Toque de novo para cancelar'
+                                                          : 'Cancelar saque'}
+                                                </Text>
+                                            </Press>
+                                        )}
+                                    </Surface>
+                                );
+                            })}
+                        </View>
+                    </Enter>
+                )}
+
+                <Enter delay={140} style={styles.sectionGap}>
+                    <SectionTitle>Histórico</SectionTitle>
+                    {loading ? (
+                        <Skeleton />
+                    ) : groups.length === 0 ? (
+                        <View style={styles.empty}>
+                            <View style={styles.emptyIcon}>
+                                <MaterialIcons name="receipt-long" size={28} color={PAY.muted} />
+                            </View>
+                            <Text style={styles.emptyTitle}>Nada por aqui ainda</Text>
+                            <Text style={styles.emptyText}>Depósitos, presentes e saques aparecem aqui assim que acontecerem.</Text>
+                            <Button label="Adicionar dinheiro" variant="outline" onPress={() => navigate('Deposit')} style={{ alignSelf: 'stretch', marginTop: 12 }} />
+                        </View>
+                    ) : (
+                        groups.map((g) => (
+                            <View key={g.label}>
+                                <Text style={styles.dayLabel}>{g.label}</Text>
+                                {g.items.map((t) => {
+                                    const positive = t.amountCents > 0;
+                                    return (
+                                        <View key={t.id} style={styles.txRow}>
+                                            <View style={styles.txIcon}>
+                                                <MaterialIcons name={TX_ICON[t.type] ?? 'swap-horiz'} size={20} color={PAY.text} />
+                                            </View>
+                                            <View style={{ flex: 1 }}>
+                                                <Text style={styles.txDesc} numberOfLines={1}>
+                                                    {t.description || TX_FALLBACK[t.type]}
+                                                </Text>
+                                                <Text style={styles.txTime}>{timeLabel(t.createdAt)}</Text>
+                                            </View>
+                                            <Text style={[styles.txAmount, { color: positive ? PAY.accent : PAY.text }]}>
+                                                {positive ? '+ ' : '- '}
+                                                {money(Math.abs(t.amountCents))}
+                                            </Text>
+                                        </View>
+                                    );
+                                })}
+                            </View>
+                        ))
+                    )}
+                </Enter>
             </ScrollView>
         </LinearGradient>
     );

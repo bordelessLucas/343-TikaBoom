@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -35,13 +35,15 @@ import {
   type GiftEffectPayload,
 } from '../../components/GiftEffectOverlay/GiftEffectOverlay';
 import { GIFT_VIDEO_GALLERY, resolveGiftEffect } from '../../lib/giftCatalog';
+import { useLiveGiftCatalog } from '../../hooks/useCatalogs';
 
 type QuickGift = {
   id: string;
   name: string;
   price: number;
   imageUri: ImageSourcePropType;
-  videoUri?: number;
+  /** require() local ou URL do vídeo (presentes cadastrados pelo admin) */
+  videoUri?: number | string;
   isRealGift?: boolean;
 };
 
@@ -74,6 +76,21 @@ export const LiveWatch = () => {
   const [joiningAsGuest, setJoiningAsGuest] = useState(false);
   const sendingGiftRef = useRef(false);
   const { dialog, showDialog } = useAppDialog();
+  // Presentes com vídeo que o admin cadastrou: entram na galeria de todos em tempo real
+  const { gifts: remoteGifts } = useLiveGiftCatalog();
+  const quickGifts = useMemo<QuickGift[]>(
+    () => [
+      ...QUICK_GIFTS,
+      ...remoteGifts.map((g) => ({
+        id: g.id,
+        name: g.name,
+        price: g.price,
+        imageUri: { uri: g.imageUrl } as ImageSourcePropType,
+        videoUri: g.videoUrl,
+      })),
+    ],
+    [remoteGifts]
+  );
   const guestPublishRef = useRef(false);
   const joiningRef = useRef(false);
   const top = safe.paddingTop;
@@ -109,7 +126,7 @@ export const LiveWatch = () => {
                 : `Seu saldo é ${formatCents(e.balanceCents)} e ${gift.name} custa ${formatCents(e.requiredCents)}.`,
             buttons: [
               { text: 'Agora não', style: 'cancel' },
-              { text: 'Adicionar dinheiro', onPress: () => navigate('Wallet') },
+              { text: 'Adicionar dinheiro', onPress: () => navigate('Deposit') },
             ],
           });
         } else {
@@ -484,7 +501,7 @@ export const LiveWatch = () => {
                   <Ionicons name="chevron-forward" size={20} color="#111" />
                 </TouchableOpacity>
                 <FlatList
-                  data={QUICK_GIFTS}
+                  data={quickGifts}
                   keyExtractor={(item) => item.id}
                   horizontal
                   showsHorizontalScrollIndicator={false}

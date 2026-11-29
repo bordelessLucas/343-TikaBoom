@@ -46,7 +46,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "O TikaBoom precisa acessar suas fotos para publicar no feed."
+          "photosPermission": "O TikaBoom precisa acessar suas fotos para publicar no feed.",
+          "cameraPermission": "O TikaBoom precisa da câmera para você tirar fotos."
         }
       ],
       [

@@ -10,6 +10,7 @@ import {
     type GiftEffectPayload,
 } from '../GiftEffectOverlay/GiftEffectOverlay';
 import { getGiftEffectVideo, resolveGiftEffect } from '../../lib/giftCatalog';
+import { useLiveGiftCatalog } from '../../hooks/useCatalogs';
 import { useNavigation } from '../../routes/NavigationContext';
 import { useAppDialog } from '../AppDialog/AppDialog';
 import {
@@ -24,7 +25,7 @@ interface Gift {
     name: string;
     price: number;
     imageUri?: ImageSourcePropType; // Para imagens customizadas
-    videoUri?: number;
+    videoUri?: number | string;
 }
 
 
@@ -139,6 +140,8 @@ interface BattleItemProps {
     isActive: boolean;
     chatMessages: ChatMessage[];
     onSendMessage: (message: string) => void;
+    onChatDragStart?: () => void;
+    onChatDragEnd?: () => void;
 }
 
 export const BattleItem = ({
@@ -153,10 +156,25 @@ export const BattleItem = ({
     chatMessages,
     onSendMessage,
 }: BattleItemProps) => {
-    const chatScrollRef = useRef<ScrollView>(null);
+    const chatScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
     const sendingGiftRef = useRef(false);
     const { navigate } = useNavigation();
     const { dialog, showDialog } = useAppDialog();
+    // Presentes com vídeo cadastrados pelo admin entram junto com a galeria local
+    const { gifts: remoteGifts } = useLiveGiftCatalog();
+    const allGifts = useMemo<Gift[]>(
+        () => [
+            ...GIFTS,
+            ...remoteGifts.map((g) => ({
+                id: g.id,
+                name: g.name,
+                price: g.price,
+                imageUri: { uri: g.imageUrl } as ImageSourcePropType,
+                videoUri: g.videoUrl,
+            })),
+        ],
+        [remoteGifts]
+    );
     const playerA = useVideoPlayer(videoA, (p) => {
         p.loop = true;
         p.muted = false;
@@ -338,7 +356,7 @@ export const BattleItem = ({
                                 : `Seu saldo é ${formatCents(e.balanceCents)} e ${gift.name} custa ${formatCents(e.requiredCents)}.`,
                         buttons: [
                             { text: 'Agora não', style: 'cancel' },
-                            { text: 'Adicionar dinheiro', onPress: () => navigate('Wallet') },
+                            { text: 'Adicionar dinheiro', onPress: () => navigate('Deposit') },
                         ],
                     });
                 } else {
@@ -663,7 +681,7 @@ export const BattleItem = ({
                             showsVerticalScrollIndicator={false}
                             keyboardShouldPersistTaps="handled"
                         >
-                            {GIFTS.map((gift) => (
+                            {allGifts.map((gift) => (
                                 <TouchableOpacity
                                     key={gift.id}
                                     style={styles.giftItem}

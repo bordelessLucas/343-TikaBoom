@@ -206,7 +206,7 @@ export const RealGifts = () => {
                   : `Seu saldo é ${formatCents(e.balanceCents)} e o presente custa ${formatCents(e.requiredCents)}. Adicione dinheiro para continuar.`,
               buttons: [
                 { text: 'Agora não', style: 'cancel' },
-                { text: 'Adicionar dinheiro', onPress: () => navigate('Wallet') },
+                { text: 'Adicionar dinheiro', onPress: () => navigate('Deposit') },
               ],
             }),
           350
@@ -249,7 +249,16 @@ export const RealGifts = () => {
   const renderItem = ({ item }: { item: RealGiftItem }) => (
     <TouchableOpacity style={styles.itemCard} activeOpacity={0.85} onPress={() => openItem(item)}>
       <View style={[styles.itemThumb, { backgroundColor: item.swatch }]}>
-        <Text style={styles.itemEmoji}>{item.emoji}</Text>
+        {item.imageUrl ? (
+          <Image
+            source={{ uri: item.imageUrl }}
+            style={styles.itemPhoto}
+            resizeMode="cover"
+            accessibilityLabel={`Foto de ${item.name}`}
+          />
+        ) : (
+          <Text style={styles.itemEmoji}>{item.emoji}</Text>
+        )}
       </View>
       <Text style={styles.itemName} numberOfLines={1}>
         {item.name}
@@ -397,10 +406,22 @@ export const RealGifts = () => {
           />
           {selectedItem && (
             <View style={styles.sheet}>
-              <View style={styles.sheetHead}>
-                <View style={[styles.sheetThumb, { backgroundColor: selectedItem.swatch }]}>
-                  <Text style={{ fontSize: 34 }}>{selectedItem.emoji}</Text>
+              {selectedItem.imageUrl ? (
+                <View style={[styles.sheetHero, { backgroundColor: selectedItem.swatch }]}>
+                  <Image
+                    source={{ uri: selectedItem.imageUrl }}
+                    style={styles.sheetHeroImg}
+                    resizeMode="cover"
+                    accessibilityLabel={`Foto de ${selectedItem.name}`}
+                  />
                 </View>
+              ) : null}
+              <View style={styles.sheetHead}>
+                {!selectedItem.imageUrl && (
+                  <View style={[styles.sheetThumb, { backgroundColor: selectedItem.swatch }]}>
+                    <Text style={{ fontSize: 34 }}>{selectedItem.emoji}</Text>
+                  </View>
+                )}
                 <View style={{ flex: 1 }}>
                   <Text style={styles.sheetTitle}>{selectedItem.name}</Text>
                   <Text style={styles.sheetPrice}>{formatBRL(selectedItem.priceCents)}</Text>
