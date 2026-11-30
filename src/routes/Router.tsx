@@ -22,6 +22,7 @@ import { LiveWatch } from "../pages/LiveWatch/LiveWatch";
 import { GiftProfile } from "../pages/GiftProfile/GiftProfile";
 import { RealGifts } from "../pages/RealGifts/RealGifts";
 import { Admin } from "../pages/Admin/Admin";
+import { Pet } from "../pages/Pet/Pet";
 import { useNavigation } from "./NavigationContext";
 import { BottomNavigation } from "../components/BottomNavigation/BottomNavigation";
 
@@ -74,6 +75,8 @@ export const Router = () => {
         return <GiftProfile />;
       case "RealGifts":
         return <RealGifts />;
+      case "Pet":
+        return <Pet />;
       case "Admin":
         return <Admin />;
       default:

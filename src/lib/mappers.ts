@@ -5,6 +5,7 @@ import type {
   Message,
   LiveSession,
   LiveGuest,
+  LivePetSnapshot,
   Notification,
 } from '../types/models';
 
@@ -97,10 +98,26 @@ export function mapLive(row: any): LiveSession {
     roomName: row.room_name,
     roomUrl: row.room_url ?? undefined,
     viewerCount: row.viewer_count || 0,
+    likeCount: Number(row.like_count) || 0,
     maxGuests: typeof row.max_guests === 'number' ? row.max_guests : 4,
     startedAt: row.started_at ? new Date(row.started_at).getTime() : Date.now(),
     endedAt: row.ended_at ? new Date(row.ended_at).getTime() : undefined,
     provider: row.provider || 'local',
+    pet: mapLivePet(row.pet),
+  };
+}
+
+const PET_SPECIES = ['dog', 'cat', 'tiger', 'bunny', 'panda'];
+
+export function mapLivePet(raw: any): LivePetSnapshot | null {
+  if (!raw || typeof raw !== 'object' || !PET_SPECIES.includes(raw.species)) return null;
+  return {
+    species: raw.species,
+    name: String(raw.name || 'Pet'),
+    xp: Number(raw.xp) || 0,
+    hunger: Number(raw.hunger) || 0,
+    hygiene: Number(raw.hygiene) || 0,
+    happiness: Number(raw.happiness) || 0,
   };
 }
 

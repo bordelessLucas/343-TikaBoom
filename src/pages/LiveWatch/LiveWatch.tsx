@@ -17,6 +17,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useNavigation } from '../../routes/NavigationContext';
 import { livesService, LiveSession } from '../../services/livesService';
 import { LiveRoomWebView } from '../../components/LiveRoom/LiveRoomWebView';
+import { LiveTapOverlay } from '../../components/LiveTap/LiveTapOverlay';
+import { LivePetOverlay } from '../../components/Pet/LivePetOverlay';
+import { petService } from '../../services/petService';
+import { isTapPersisted } from '../../services/liveLikesService';
 import { prepareViewerLiveRoom, prepareGuestLiveRoom } from '../../services/liveProvider';
 import { liveGuestsService } from '../../services/liveGuestsService';
 import { realGiftService } from '../../services/realGiftService';
@@ -27,7 +31,7 @@ import {
   formatCents,
 } from '../../services/walletService';
 import { useAppDialog } from '../../components/AppDialog/AppDialog';
-import type { LiveGuest, LiveGuestStatus } from '../../types/models';
+import type { LiveGuest, LiveGuestStatus, LivePetSnapshot } from '../../types/models';
 import { auth } from '../../lib/supabase';
 import { useSafePad } from '../../hooks/useSafePad';
 import {
@@ -94,6 +98,19 @@ export const LiveWatch = () => {
   const guestPublishRef = useRef(false);
   const joiningRef = useRef(false);
   const top = safe.paddingTop;
+
+  // Pet que o host levou para a live (tempo real)
+  const [livePet, setLivePet] = useState<LivePetSnapshot | null>(null);
+  const liveIdForPet = live?.id;
+  const livePetInitial = live?.pet ?? null;
+  useEffect(() => {
+    if (!liveIdForPet) return;
+    setLivePet(livePetInitial);
+    if (!isTapPersisted(liveIdForPet)) return;
+    return petService.subscribeLivePet(liveIdForPet, setLivePet);
+    // livePetInitial so vale na entrada
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveIdForPet]);
 
   const displayName =
     auth.currentUser?.displayName ||
@@ -255,6 +272,7 @@ export const LiveWatch = () => {
             roomName: roomNameHint || id?.replace(/^(daily_|lk_)/, '') || '',
             roomUrl: roomUrlHint || undefined,
             viewerCount: 0,
+            likeCount: 0,
             maxGuests: 4,
             startedAt: Date.now(),
             provider: providerHint || (roomUrlHint?.includes('daily') ? 'daily' : 'livekit'),
@@ -421,6 +439,30 @@ export const LiveWatch = () => {
               </Text>
             </View>
           )}
+
+          {/* Tap Tap: fica ANTES dos controles para a área de toque ficar por baixo deles.
+              Convidado no grid precisa dos controles do vídeo (mic/câmera), então só usa o botão. */}
+          <LiveTapOverlay
+            liveId={live.id}
+            initialTotal={live.likeCount}
+            readOnly={live.hostId === auth.currentUser?.uid}
+            surface={guestStatus !== 'approved' && !joiningAsGuest}
+            safeTop={top}
+            safeBottom={safe.bottom}
+            counterTop={top + 52}
+            onBlocked={(reason) => {
+              if (reason.includes('LIVE_ENDED')) {
+                showDialog({
+                  icon: 'live-tv',
+                  title: 'LIVE encerrada',
+                  message: 'O host encerrou a transmissão.',
+                  buttons: [{ text: 'Voltar', onPress: () => navigate('Live') }],
+                });
+              }
+            }}
+          />
+
+          <LivePetOverlay pet={livePet} left={12} bottom={safe.bottom + 140} />
 
           <View style={[styles.topBar, { paddingTop: top }]} pointerEvents="box-none">
             <TouchableOpacity style={styles.close} onPress={() => navigate('Live')}>

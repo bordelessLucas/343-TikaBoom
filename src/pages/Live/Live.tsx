@@ -105,6 +105,7 @@ export const Live = () => {
                     roomName: r.name,
                     roomUrl: r.url,
                     viewerCount: 0,
+                    likeCount: 0,
                     maxGuests: 4,
                     startedAt: Date.now(),
                     provider: 'daily' as const,
@@ -186,6 +187,19 @@ export const Live = () => {
         );
     };
 
+    /** Tap Tap em batalha: cada toque vale 1 ponto para o lado tocado */
+    const handleBattleTap = (battleId: string, side: 'A' | 'B', points: number) => {
+        setBattles((prev) =>
+            prev.map((battle) =>
+                battle.id !== battleId
+                    ? battle
+                    : side === 'A'
+                      ? { ...battle, scoreA: battle.scoreA + points }
+                      : { ...battle, scoreB: battle.scoreB + points }
+            )
+        );
+    };
+
     const battlePageHeight = Math.max(height - topBarOffset - 90, 500);
 
     const renderBattle = ({ item, index }: { item: Battle; index: number }) => (
@@ -201,6 +215,7 @@ export const Live = () => {
                 isActive={index === currentIndex}
                 chatMessages={item.chatMessages}
                 onSendMessage={(message) => handleSendMessage(item.id, message)}
+                onTapPoints={(side, points) => handleBattleTap(item.id, side, points)}
                 onChatDragStart={() => setIsChatDragging(true)}
                 onChatDragEnd={() => setIsChatDragging(false)}
             />

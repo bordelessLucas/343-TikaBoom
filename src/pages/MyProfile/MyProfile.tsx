@@ -392,6 +392,14 @@ export const MyProfile = () => {
                         </View>
                     ) : (
                         <View style={styles.headerActions}>
+                            <TouchableOpacity
+                                onPress={() => navigate('Pet')}
+                                style={styles.walletButton}
+                                accessibilityRole="button"
+                                accessibilityLabel="Meu pet"
+                            >
+                                <MaterialIcons name="pets" size={24} color="#FFFFFF" />
+                            </TouchableOpacity>
                             <TouchableOpacity 
                                 onPress={() => navigate('Wallet')} 
                                 style={styles.walletButton}

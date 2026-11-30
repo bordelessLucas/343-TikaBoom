@@ -53,6 +53,11 @@ import {
     LiveProviderName,
 } from '../../services/liveProvider';
 import { LiveRoomWebView } from '../../components/LiveRoom/LiveRoomWebView';
+import { LiveTapOverlay } from '../../components/LiveTap/LiveTapOverlay';
+import { isTapPersisted } from '../../services/liveLikesService';
+import { LivePetOverlay } from '../../components/Pet/LivePetOverlay';
+import { petService } from '../../services/petService';
+import type { LivePetSnapshot } from '../../types/models';
 import { styles } from './CreateVideo.styles';
 import { useSafePad } from '../../hooks/useSafePad';
 import { SoundPicker } from '../../components/SoundPicker/SoundPicker';
@@ -287,6 +292,57 @@ export const CreateVideo = () => {
         }
         return liveGuestsService.subscribeLiveGuests(activeLiveId, setLiveGuests);
     }, [isLiveOn, activeLiveId]);
+
+    // Pet na LIVE: a escolha vale já na prévia e é enviada quando a live começa
+    const [petOnLive, setPetOnLive] = useState(false);
+    const [hostPet, setHostPet] = useState<LivePetSnapshot | null>(null);
+    const [petBusy, setPetBusy] = useState(false);
+
+    useEffect(() => {
+        if (!isLiveOn || !activeLiveId || !isTapPersisted(activeLiveId) || !petOnLive) return;
+        petService.setLivePet(activeLiveId, true).then(setHostPet).catch(() => {});
+        // so ao iniciar a live
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isLiveOn, activeLiveId]);
+
+    const toggleLivePet = async () => {
+        if (petBusy) return;
+        const liveDb = isLiveOn && activeLiveId && isTapPersisted(activeLiveId) ? activeLiveId : null;
+        if (petOnLive) {
+            setPetOnLive(false);
+            setHostPet(null);
+            if (liveDb) petService.setLivePet(liveDb, false).catch(() => {});
+            return;
+        }
+        setPetBusy(true);
+        try {
+            const mine = await petService.getMyPet();
+            if (!mine) {
+                Alert.alert('Pet', 'Você ainda não tem um pet. Adote um no seu perfil (ícone de patinha).');
+                return;
+            }
+            const snap: LivePetSnapshot = {
+                species: mine.species,
+                name: mine.name,
+                xp: mine.xp,
+                hunger: mine.hunger,
+                hygiene: mine.hygiene,
+                happiness: mine.happiness,
+            };
+            setHostPet(snap);
+            setPetOnLive(true);
+            if (liveDb) {
+                const saved = await petService.setLivePet(liveDb, true);
+                if (saved) setHostPet(saved);
+            }
+        } catch (e: any) {
+            setPetOnLive(false);
+            setHostPet(null);
+            Alert.alert('Pet', e?.message || 'Não foi possível levar o pet para a live.');
+        } finally {
+            setPetBusy(false);
+        }
+    };
 
     const pendingGuests = liveGuests.filter((g) => g.status === 'pending');
     const approvedGuests = liveGuests.filter((g) => g.status === 'approved');
@@ -1059,6 +1115,23 @@ export const CreateVideo = () => {
                     />
                 ) : null}
 
+                {/* Tap Tap (host): contador de curtidas + corações dos espectadores */}
+                {isLiveOn && activeLiveId && isTapPersisted(activeLiveId) ? (
+                    <LiveTapOverlay
+                        liveId={activeLiveId}
+                        readOnly
+                        surface={false}
+                        button={false}
+                        safeTop={liveTop}
+                        safeBottom={liveBottom}
+                        counterTop={liveTop + 52}
+                        originRight={32}
+                        originBottom={liveBottom + 230}
+                    />
+                ) : null}
+
+                <LivePetOverlay pet={petOnLive ? hostPet : null} left={12} bottom={liveBottom + 240} />
+
                 {/* Chrome por cima da câmera nativa — sempre visível */}
                 <View style={styles.floatingChrome} pointerEvents="box-none">
                     <View style={[styles.topChrome, { paddingTop: liveTop }]}>
@@ -1254,6 +1327,17 @@ export const CreateVideo = () => {
                             >
                                 <MaterialIcons name="auto-awesome" size={20} color="#FFF" />
                                 <Text style={styles.liveActionText}>Efeitos</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={[styles.liveActionBtn, petOnLive && styles.liveActionBtnActive]}
+                                onPress={toggleLivePet}
+                                disabled={petBusy}
+                                accessibilityRole="button"
+                                accessibilityLabel={petOnLive ? 'Tirar o pet da live' : 'Levar o pet para a live'}
+                                accessibilityState={{ selected: petOnLive }}
+                            >
+                                <MaterialIcons name="pets" size={20} color="#FFF" />
+                                <Text style={styles.liveActionText}>Pet</Text>
                             </TouchableOpacity>
                             <TouchableOpacity style={styles.liveActionBtn} onPress={clearAllFilters}>
                                 <MaterialIcons name="block" size={20} color="#FF6B6B" />

@@ -12,6 +12,9 @@ import {
 import { getGiftEffectVideo, resolveGiftEffect } from '../../lib/giftCatalog';
 import { useLiveGiftCatalog } from '../../hooks/useCatalogs';
 import { useNavigation } from '../../routes/NavigationContext';
+import { HeartBurst, type HeartBurstHandle } from '../LiveTap/HeartBurst';
+import { TapSurface, type TapPoint } from '../LiveTap/TapSurface';
+import { lightTapHaptic } from '../../lib/haptics';
 import { useAppDialog } from '../AppDialog/AppDialog';
 import {
     walletService,
@@ -142,6 +145,8 @@ interface BattleItemProps {
     onSendMessage: (message: string) => void;
     onChatDragStart?: () => void;
     onChatDragEnd?: () => void;
+    /** Tap Tap: pontos ganhos por lado ('A' esquerda, 'B' direita) */
+    onTapPoints?: (side: 'A' | 'B', points: number) => void;
 }
 
 export const BattleItem = ({
@@ -155,6 +160,7 @@ export const BattleItem = ({
     isActive,
     chatMessages,
     onSendMessage,
+    onTapPoints,
 }: BattleItemProps) => {
     const chatScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
     const sendingGiftRef = useRef(false);
@@ -201,61 +207,80 @@ export const BattleItem = ({
     const animatedScoreB = useRef(new Animated.Value(0)).current;
     const animatedProgressA = useRef(new Animated.Value(0)).current;
 
+    // Play/pause + contagem de entrada (0 até o placar) ao ativar a batalha
+    const introPendingRef = useRef(true);
     useEffect(() => {
         if (isActive) {
             playerA.play();
             playerB.play();
-            
-            // Anima os scores de 0 até os valores reais
-            setDisplayScoreA(0);
-            setDisplayScoreB(0);
-            setDisplayProgressA(0);
-            
+            introPendingRef.current = true;
             animatedScoreA.setValue(0);
             animatedScoreB.setValue(0);
             animatedProgressA.setValue(0);
-            
-            const total = scoreA + scoreB || 1;
-            const targetProgress = (scoreA / total) * 100;
-            
-            // Listeners para atualizar os valores exibidos
-            const listenerA = animatedScoreA.addListener(({ value }) => {
-                setDisplayScoreA(Math.floor(value));
-            });
-            const listenerB = animatedScoreB.addListener(({ value }) => {
-                setDisplayScoreB(Math.floor(value));
-            });
-            const listenerProgress = animatedProgressA.addListener(({ value }) => {
-                setDisplayProgressA(value);
-            });
-            
-            Animated.parallel([
-                Animated.timing(animatedScoreA, {
-                    toValue: scoreA,
-                    duration: 1200,
-                    useNativeDriver: false,
-                }),
-                Animated.timing(animatedScoreB, {
-                    toValue: scoreB,
-                    duration: 1200,
-                    useNativeDriver: false,
-                }),
-                Animated.timing(animatedProgressA, {
-                    toValue: targetProgress,
-                    duration: 1200,
-                    useNativeDriver: false,
-                }),
-            ]).start(() => {
-                // Remove listeners após animação
-                animatedScoreA.removeListener(listenerA);
-                animatedScoreB.removeListener(listenerB);
-                animatedProgressA.removeListener(listenerProgress);
-            });
         } else {
             playerA.pause();
             playerB.pause();
         }
-    }, [isActive, scoreA, scoreB, playerA, playerB]);
+    }, [isActive, playerA, playerB]);
+
+    // Segue o placar: entrada longa na ativação, ajuste curto a cada Tap Tap
+    useEffect(() => {
+        if (!isActive) return;
+
+        const total = scoreA + scoreB || 1;
+        const targetProgress = (scoreA / total) * 100;
+        const duration = introPendingRef.current ? 1200 : 220;
+        introPendingRef.current = false;
+
+        const listenerA = animatedScoreA.addListener(({ value }) => {
+            setDisplayScoreA(Math.floor(value));
+        });
+        const listenerB = animatedScoreB.addListener(({ value }) => {
+            setDisplayScoreB(Math.floor(value));
+        });
+        const listenerProgress = animatedProgressA.addListener(({ value }) => {
+            setDisplayProgressA(value);
+        });
+
+        Animated.parallel([
+            Animated.timing(animatedScoreA, { toValue: scoreA, duration, useNativeDriver: false }),
+            Animated.timing(animatedScoreB, { toValue: scoreB, duration, useNativeDriver: false }),
+            Animated.timing(animatedProgressA, { toValue: targetProgress, duration, useNativeDriver: false }),
+        ]).start();
+
+        return () => {
+            animatedScoreA.removeListener(listenerA);
+            animatedScoreB.removeListener(listenerB);
+            animatedProgressA.removeListener(listenerProgress);
+        };
+    }, [isActive, scoreA, scoreB]);
+
+    // Tap Tap: toque na metade esquerda = ponto para A, direita = ponto para B
+    const heartsRef = useRef<HeartBurstHandle>(null);
+    const tapBucket = useRef({ tokens: 30, at: Date.now() });
+    const handleBattleTaps = (taps: TapPoint[], area: { width: number; height: number }) => {
+        const now = Date.now();
+        const b = tapBucket.current;
+        b.tokens = Math.min(30, b.tokens + ((now - b.at) / 1000) * 20);
+        b.at = now;
+        const accepted = Math.min(taps.length, Math.floor(b.tokens));
+        if (accepted <= 0) return;
+        b.tokens -= accepted;
+
+        let a = 0;
+        let bSide = 0;
+        taps.slice(0, accepted).forEach((t) => {
+            const left = t.x < area.width / 2;
+            if (left) a += 1;
+            else bSide += 1;
+            heartsRef.current?.spawn(1, t, {
+                palette: [left ? streamerA.color : streamerB.color, '#FFFFFF'],
+            });
+        });
+        if (a > 0) onTapPoints?.('A', a);
+        if (bSide > 0) onTapPoints?.('B', bSide);
+        lightTapHaptic();
+    };
 
     const progressA = useMemo(() => {
         const total = scoreA + scoreB || 1;
@@ -461,6 +486,16 @@ export const BattleItem = ({
                         </View>
                     </View>
                 </View>
+            </View>
+
+            {/* Tap Tap: por cima dos vídeos, por baixo de placar, VS e chat */}
+            <TapSurface
+                onTaps={handleBattleTaps}
+                style={{ zIndex: 10 }}
+                accessibilityLabel="Enviar pontos tocando na tela"
+            />
+            <View style={[StyleSheet.absoluteFill, { zIndex: 11 }]} pointerEvents="none">
+                <HeartBurst ref={heartsRef} />
             </View>
 
             {/* VS Badge */}

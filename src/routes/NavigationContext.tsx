@@ -35,6 +35,7 @@ export type ScreenName =
   | "LiveWatch"
   | "GiftProfile"
   | "RealGifts"
+  | "Pet"
   | "Admin";
 
 interface NavigationContextType {

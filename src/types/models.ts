@@ -113,11 +113,52 @@ export interface LiveSession {
   roomName: string;
   roomUrl?: string;
   viewerCount: number;
+  /** Curtidas acumuladas via Tap Tap (pontos do host) */
+  likeCount: number;
   /** 0 = sem limite (app usa teto alto); padrão 4 */
   maxGuests: number;
   startedAt: number;
   endedAt?: number;
   provider: 'daily' | 'livekit' | 'local';
+  /** Pet que o host levou para a live (null = sem pet) */
+  pet?: LivePetSnapshot | null;
+}
+
+export type PetSpecies = 'dog' | 'cat' | 'tiger' | 'bunny' | 'panda';
+export type PetItemKind = 'food' | 'bath' | 'toy';
+
+export interface Pet {
+  id: string;
+  name: string;
+  species: PetSpecies;
+  hunger: number;
+  hygiene: number;
+  happiness: number;
+  xp: number;
+  /** Momento (ms) em que hunger/hygiene/happiness foram calculados no servidor */
+  statsAt: number;
+}
+
+export interface PetItem {
+  id: string;
+  kind: PetItemKind;
+  name: string;
+  icon: string;
+  priceCents: number;
+  hunger: number;
+  hygiene: number;
+  happiness: number;
+  xp: number;
+}
+
+/** Foto do pet no momento em que entrou na live */
+export interface LivePetSnapshot {
+  species: PetSpecies;
+  name: string;
+  xp: number;
+  hunger: number;
+  hygiene: number;
+  happiness: number;
 }
 
 export type LiveGuestStatus = 'pending' | 'approved' | 'rejected' | 'left';

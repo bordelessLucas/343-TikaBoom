@@ -8,7 +8,7 @@ type Props = {
 };
 
 /** Player/Host LIVE (LiveKit Meet ou Daily Prebuilt) via WebView */
-export function LiveRoomWebView({ roomUrl, style }: Props) {
+export const LiveRoomWebView = React.memo(function LiveRoomWebView({ roomUrl, style }: Props) {
   if (!roomUrl) {
     return (
       <View style={[styles.fallback, style]}>
@@ -39,7 +39,7 @@ export function LiveRoomWebView({ roomUrl, style }: Props) {
       />
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: '#000' },

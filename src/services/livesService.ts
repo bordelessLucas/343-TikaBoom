@@ -109,20 +109,29 @@ export const livesService = {
       onChange(lives);
     };
 
+    // Tap Tap atualiza lives.like_count em rajadas: agrupa recargas (1,5s)
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleReload = () => {
+      if (timer) return;
+      timer = setTimeout(() => {
+        timer = null;
+        reload();
+      }, 1500);
+    };
+
     const channel = supabase
       .channel('lives:active')
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'lives' },
-        () => {
-          reload();
-        }
+        scheduleReload
       )
       .subscribe();
 
     reload();
 
     return () => {
+      if (timer) clearTimeout(timer);
       supabase.removeChannel(channel);
     };
   },
