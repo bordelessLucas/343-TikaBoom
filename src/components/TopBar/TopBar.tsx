@@ -34,7 +34,7 @@ export const TopBar = ({ activeTab, onTabChange, liveMode, onLiveModeChange }: T
             start={{ x: 0, y: 0 }}
             end={{ x: 0, y: 1 }}
             pointerEvents="box-none"
-            style={[styles.gradientContainer, { paddingTop: Math.max(insets.top, 8) + 6 }]}
+            style={[styles.gradientContainer, { paddingTop: Math.max(insets.top, 8) + 2 }]}
         >
             <View style={styles.container} pointerEvents="box-none">
                 <TouchableOpacity

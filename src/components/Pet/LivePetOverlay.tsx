@@ -9,6 +9,7 @@ import type { LivePetSnapshot } from '../../types/models';
 type Props = {
   pet: LivePetSnapshot | null | undefined;
   left?: number;
+  right?: number;
   bottom: number;
   size?: number;
 };
@@ -19,7 +20,7 @@ const LANE = 150;
  * Pet na LIVE (host e espectadores). Não captura toques.
  * Pula a cada curtida (Tap Tap) e fica radiante quando chove coração.
  */
-export function LivePetOverlay({ pet, left = 12, bottom, size = 104 }: Props) {
+export function LivePetOverlay({ pet, left, right, bottom, size = 104 }: Props) {
   const reduce = useReduceMotion();
   const enter = useRef(new Animated.Value(0)).current;
   const [reaction, setReaction] = useState(0);
@@ -77,7 +78,7 @@ export function LivePetOverlay({ pet, left = 12, bottom, size = 104 }: Props) {
       style={[
         s.wrap,
         {
-          left,
+          ...(right != null ? { right } : { left: left ?? 12 }),
           bottom,
           width: LANE,
           opacity: enter,

@@ -84,8 +84,8 @@ export const Router = () => {
     }
   };
 
-  // Câmera / watch em tela cheia: sem bottom nav
-  const showBottomNav = ["Home", "Messages", "MyProfile", "Live", "Friends"].includes(currentScreen);
+  // Live / câmera / watch: tela cheia sem bottom nav
+  const showBottomNav = ["Home", "Messages", "MyProfile", "Friends"].includes(currentScreen);
 
   return (
     <>

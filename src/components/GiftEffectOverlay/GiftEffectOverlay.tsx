@@ -30,10 +30,7 @@ type Props = {
 };
 
 const { width, height } = Dimensions.get('window');
-/** Efeito bem aparente — quase tela cheia */
-const FX_W = Math.min(width * 0.96, height * 0.72);
-const FX_H = Math.min(height * 0.62, FX_W * 1.15);
-const IMAGE_SIZE = Math.min(width * 0.58, 240);
+const IMAGE_SIZE = Math.min(width * 0.56, 228);
 const VIDEO_FALLBACK_MS = 8000;
 const IMAGE_HOLD_MS = 1400;
 const REAL_HOLD_MS = 2000;
@@ -86,46 +83,54 @@ function GiftEffectVideo({
     <VideoView
       player={player}
       style={styles.video}
-      contentFit="contain"
+      contentFit="cover"
       nativeControls={false}
-      allowsFullscreen={false}
     />
   );
 }
 
-/** Efeito clean estilo TikTok: só o FX no centro, sem card/borda. */
+/** Efeito full-screen: vídeo cobre a live inteira, sem letterbox / faixa lateral. */
 export function GiftEffectOverlay({ gift, onFinished }: Props) {
   const opacity = useRef(new Animated.Value(0)).current;
-  const scale = useRef(new Animated.Value(0.82)).current;
+  const scale = useRef(new Animated.Value(1.04)).current;
   const captionOpacity = useRef(new Animated.Value(0)).current;
+  const captionY = useRef(new Animated.Value(10)).current;
   const hasVideo = Boolean(gift?.videoUri);
 
   useEffect(() => {
     if (!gift) return;
 
     opacity.setValue(0);
-    scale.setValue(hasVideo ? 0.88 : 0.55);
+    scale.setValue(hasVideo ? 1.06 : 0.62);
     captionOpacity.setValue(0);
+    captionY.setValue(12);
 
     const fadeIn = Animated.parallel([
       Animated.timing(opacity, {
         toValue: 1,
-        duration: hasVideo ? 320 : 220,
+        duration: hasVideo ? 360 : 280,
         useNativeDriver: true,
         easing: Easing.out(Easing.cubic),
       }),
       Animated.spring(scale, {
         toValue: 1,
-        friction: 7,
-        tension: 90,
+        friction: 8,
+        tension: 70,
         useNativeDriver: true,
       }),
       Animated.timing(captionOpacity, {
         toValue: 1,
-        duration: 450,
-        delay: 180,
+        duration: 480,
+        delay: 200,
         useNativeDriver: true,
         easing: Easing.out(Easing.quad),
+      }),
+      Animated.timing(captionY, {
+        toValue: 0,
+        duration: 480,
+        delay: 200,
+        useNativeDriver: true,
+        easing: Easing.out(Easing.cubic),
       }),
     ]);
 
@@ -141,7 +146,7 @@ export function GiftEffectOverlay({ gift, onFinished }: Props) {
       Animated.parallel([
         Animated.timing(opacity, {
           toValue: 0,
-          duration: 360,
+          duration: 420,
           useNativeDriver: true,
           easing: Easing.in(Easing.cubic),
         }),
@@ -151,8 +156,8 @@ export function GiftEffectOverlay({ gift, onFinished }: Props) {
           useNativeDriver: true,
         }),
         Animated.timing(scale, {
-          toValue: 1.06,
-          duration: 360,
+          toValue: 1.03,
+          duration: 420,
           useNativeDriver: true,
         }),
       ]),
@@ -169,18 +174,18 @@ export function GiftEffectOverlay({ gift, onFinished }: Props) {
     Animated.parallel([
       Animated.timing(opacity, {
         toValue: 0,
-        duration: 420,
+        duration: 480,
         useNativeDriver: true,
-        easing: Easing.in(Easing.cubic),
+        easing: Easing.inOut(Easing.cubic),
       }),
       Animated.timing(captionOpacity, {
         toValue: 0,
-        duration: 280,
+        duration: 300,
         useNativeDriver: true,
       }),
       Animated.timing(scale, {
-        toValue: 1.04,
-        duration: 420,
+        toValue: 1.02,
+        duration: 480,
         useNativeDriver: true,
       }),
     ]).start(({ finished }) => {
@@ -194,45 +199,59 @@ export function GiftEffectOverlay({ gift, onFinished }: Props) {
   return (
     <Modal visible={!!gift} transparent animationType="none" statusBarTranslucent>
       <View style={styles.root} pointerEvents="none">
-        {/* Escurece a live por trás sem “caixa” */}
-        <Animated.View style={[styles.dim, { opacity }]} />
+        {gift?.videoUri ? (
+          <Animated.View
+            style={[
+              styles.fullStage,
+              {
+                opacity,
+                transform: [{ scale }],
+              },
+            ]}
+          >
+            {/* Preenche qualquer folga: a live por trás não aparece */}
+            <View style={styles.videoFill} />
+            <GiftEffectVideo key={gift.id} source={gift.videoUri} onEnded={finishWithFade} />
+            {/* Só um véu suave no rodapé para a legenda ler bem */}
+            <LinearGradient
+              colors={['transparent', 'transparent', 'rgba(0,0,0,0.35)', 'rgba(0,0,0,0.55)']}
+              locations={[0, 0.55, 0.82, 1]}
+              style={styles.captionScrim}
+              pointerEvents="none"
+            />
+          </Animated.View>
+        ) : (
+          <>
+            <Animated.View style={[styles.dimWrap, { opacity }]} />
+            <Animated.View
+              style={[
+                styles.imageStage,
+                {
+                  opacity,
+                  transform: [{ scale }],
+                },
+              ]}
+            >
+              {imageSource ? (
+                <View style={styles.imageWrap}>
+                  <Image source={imageSource} style={styles.image} resizeMode="contain" />
+                </View>
+              ) : (
+                <Text style={styles.fallbackEmoji}>{gift?.isRealGift ? '🎁' : '✨'}</Text>
+              )}
+            </Animated.View>
+          </>
+        )}
 
         <Animated.View
           style={[
-            styles.stage,
+            styles.caption,
             {
-              opacity,
-              transform: [{ scale }],
+              opacity: captionOpacity,
+              transform: [{ translateY: captionY }],
             },
           ]}
         >
-          {gift?.videoUri ? (
-            <View style={styles.videoShell}>
-              <GiftEffectVideo key={gift.id} source={gift.videoUri} onEnded={finishWithFade} />
-              {/* Vinheta suave: some a “borda” do player na tela */}
-              <LinearGradient
-                colors={['rgba(0,0,0,0.55)', 'transparent', 'transparent', 'rgba(0,0,0,0.55)']}
-                locations={[0, 0.18, 0.82, 1]}
-                style={styles.vignetteV}
-                pointerEvents="none"
-              />
-              <LinearGradient
-                colors={['rgba(0,0,0,0.4)', 'transparent', 'transparent', 'rgba(0,0,0,0.4)']}
-                locations={[0, 0.14, 0.86, 1]}
-                start={{ x: 0, y: 0.5 }}
-                end={{ x: 1, y: 0.5 }}
-                style={styles.vignetteH}
-                pointerEvents="none"
-              />
-            </View>
-          ) : imageSource ? (
-            <Image source={imageSource} style={styles.image} resizeMode="contain" />
-          ) : (
-            <Text style={styles.fallbackEmoji}>{gift?.isRealGift ? '🎁' : '✨'}</Text>
-          )}
-        </Animated.View>
-
-        <Animated.View style={[styles.caption, { opacity: captionOpacity }]}>
           <Text style={styles.sender} numberOfLines={1}>
             {gift?.senderName || 'Alguém'}
           </Text>
@@ -254,32 +273,39 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  dim: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0,0,0,0.38)',
+  fullStage: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: '#000',
+    overflow: 'hidden',
   },
-  stage: {
-    width: FX_W,
-    height: FX_H,
+  videoFill: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: '#000',
+  },
+  video: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: '#000',
+  },
+  captionScrim: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: height * 0.28,
+  },
+  dimWrap: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+  },
+  imageStage: {
     alignItems: 'center',
     justifyContent: 'center',
   },
-  videoShell: {
-    width: '100%',
-    height: '100%',
-    overflow: 'hidden',
-    backgroundColor: 'transparent',
-  },
-  video: {
-    width: '100%',
-    height: '100%',
-    backgroundColor: 'transparent',
-  },
-  vignetteV: {
-    ...StyleSheet.absoluteFillObject,
-  },
-  vignetteH: {
-    ...StyleSheet.absoluteFillObject,
+  imageWrap: {
+    width: IMAGE_SIZE,
+    height: IMAGE_SIZE,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   image: {
     width: IMAGE_SIZE,
@@ -290,28 +316,30 @@ const styles = StyleSheet.create({
   },
   caption: {
     position: 'absolute',
-    bottom: height * 0.14,
+    bottom: height * 0.12,
     left: 24,
     right: 24,
     alignItems: 'center',
+    paddingVertical: 10,
+    zIndex: 5,
   },
   sender: {
     color: '#fff',
     fontWeight: '800',
     fontSize: 17,
     textAlign: 'center',
-    textShadowColor: 'rgba(0,0,0,0.85)',
+    textShadowColor: 'rgba(0,0,0,0.9)',
     textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 8,
+    textShadowRadius: 10,
   },
   action: {
     color: 'rgba(255,255,255,0.92)',
     fontSize: 14,
     textAlign: 'center',
     marginTop: 4,
-    textShadowColor: 'rgba(0,0,0,0.85)',
+    textShadowColor: 'rgba(0,0,0,0.9)',
     textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 8,
+    textShadowRadius: 10,
   },
   giftName: {
     color: '#C0F93C',

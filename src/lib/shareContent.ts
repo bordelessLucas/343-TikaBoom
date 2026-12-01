@@ -58,3 +58,11 @@ export function buildPostShareUrl(postId?: string, mediaUrl?: string): string {
   if (postId) return `${base}/post/${postId}`;
   return mediaUrl || 'https://tikaboom.app';
 }
+
+/** Link compartilhável de uma LIVE (demo ou real). */
+export function buildLiveShareUrl(liveId?: string, hostUsername?: string): string {
+  const base = 'https://tikaboom.app';
+  if (liveId) return `${base}/live/${encodeURIComponent(liveId)}`;
+  if (hostUsername) return `${base}/@${hostUsername.replace(/^@/, '')}/live`;
+  return `${base}/live`;
+}

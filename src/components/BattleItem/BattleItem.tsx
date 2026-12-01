@@ -1,9 +1,10 @@
 import React, { useRef, useEffect, useState, useMemo } from 'react';
-import { View, Text, Dimensions, TouchableOpacity, ScrollView, TextInput, KeyboardAvoidingView, Platform, Animated, Modal, StyleSheet, ImageSourcePropType } from 'react-native';
+import { View, Text, Dimensions, TouchableOpacity, ScrollView, TextInput, Animated, Modal, StyleSheet, ImageSourcePropType } from 'react-native';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { styles } from './BattleItem.styles';
 import {
     GiftEffectOverlay,
@@ -43,7 +44,8 @@ const withVideoCover = (gift: Gift): Gift => {
     };
 };
 
-const GIFTS: Gift[] = [
+/** Catálogo local completo — reutilizado na live solo */
+export const BATTLE_GIFTS: Gift[] = [
     { id: '1', name: 'Futuro', price: 1000, imageUri: require('../../../assets/futuro.png') as ImageSourcePropType },
     withVideoCover({ id: '2', name: 'Dragão', price: 5000, imageUri: require('../../../assets/dragaoft.png') as ImageSourcePropType }),
     withVideoCover({ id: '3', name: 'Metamorfose', price: 3000, imageUri: require('../../../assets/metamorfose.png') as ImageSourcePropType }),
@@ -116,14 +118,7 @@ const GIFTS: Gift[] = [
     { id: '71', name: 'Relógio Mágico', price: 5000, imageUri: require('../../../assets/relogio3.png') as ImageSourcePropType },
 ];
     
-const { width, height } = Dimensions.get('window');
-const VIDEO_WIDTH = width / 2;
-const TOP_BAR_HEIGHT = 60;
-const AVAILABLE_HEIGHT = height - TOP_BAR_HEIGHT;
-const VIDEO_HEIGHT = AVAILABLE_HEIGHT * 1.2;
-const MIN_CHAT_HEIGHT = AVAILABLE_HEIGHT * 0.15;
-const MAX_CHAT_HEIGHT = AVAILABLE_HEIGHT * 0.7;
-const DEFAULT_OPEN_HEIGHT = AVAILABLE_HEIGHT * 0.3;
+const { width } = Dimensions.get('window');
 
 interface ChatMessage {
     id: string;
@@ -162,6 +157,7 @@ export const BattleItem = ({
     onSendMessage,
     onTapPoints,
 }: BattleItemProps) => {
+    const insets = useSafeAreaInsets();
     const chatScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
     const sendingGiftRef = useRef(false);
     const { navigate } = useNavigation();
@@ -170,7 +166,7 @@ export const BattleItem = ({
     const { gifts: remoteGifts } = useLiveGiftCatalog();
     const allGifts = useMemo<Gift[]>(
         () => [
-            ...GIFTS,
+            ...BATTLE_GIFTS,
             ...remoteGifts.map((g) => ({
                 id: g.id,
                 name: g.name,
@@ -190,18 +186,15 @@ export const BattleItem = ({
         p.muted = false;
     });
     const [chatInput, setChatInput] = useState('');
-    const [isChatOpen, setIsChatOpen] = useState(false);
     const [showGiftsModal, setShowGiftsModal] = useState(false);
     const [selectedGift, setSelectedGift] = useState<Gift | null>(null);
     const [selectedSide, setSelectedSide] = useState<'A' | 'B' | null>(null);
     const [giftEffect, setGiftEffect] = useState<GiftEffectPayload | null>(null);
     const [displayScoreA, setDisplayScoreA] = useState(0);
     const [displayScoreB, setDisplayScoreB] = useState(0);
-    const [displayProgressA, setDisplayProgressA] = useState(0);
-    
-    const chatOpacityAnim = useRef(new Animated.Value(0.6)).current;
-    const chatHeightAnim = useRef(new Animated.Value(MIN_CHAT_HEIGHT)).current;
-    
+
+    const bottomPad = Math.max(insets.bottom, 12) + 12;
+
     // Animações para os scores
     const animatedScoreA = useRef(new Animated.Value(0)).current;
     const animatedScoreB = useRef(new Animated.Value(0)).current;
@@ -238,9 +231,6 @@ export const BattleItem = ({
         const listenerB = animatedScoreB.addListener(({ value }) => {
             setDisplayScoreB(Math.floor(value));
         });
-        const listenerProgress = animatedProgressA.addListener(({ value }) => {
-            setDisplayProgressA(value);
-        });
 
         Animated.parallel([
             Animated.timing(animatedScoreA, { toValue: scoreA, duration, useNativeDriver: false }),
@@ -251,7 +241,6 @@ export const BattleItem = ({
         return () => {
             animatedScoreA.removeListener(listenerA);
             animatedScoreB.removeListener(listenerB);
-            animatedProgressA.removeListener(listenerProgress);
         };
     }, [isActive, scoreA, scoreB]);
 
@@ -282,51 +271,11 @@ export const BattleItem = ({
         lightTapHaptic();
     };
 
-    const progressA = useMemo(() => {
-        const total = scoreA + scoreB || 1;
-        return (scoreA / total) * 100;
-    }, [scoreA, scoreB]);
-
     const formatTimer = (value: number) => {
         const minutes = Math.floor(value / 60).toString().padStart(2, '0');
         const seconds = (value % 60).toString().padStart(2, '0');
         return `${minutes}:${seconds}`;
     };
-
-    // Quando o chat é aberto, sempre usa o mesmo tamanho
-    useEffect(() => {
-        if (isChatOpen) {
-            Animated.parallel([
-                Animated.spring(chatOpacityAnim, {
-                    toValue: 1,
-                    useNativeDriver: false,
-                    tension: 50,
-                    friction: 8,
-                }),
-                Animated.spring(chatHeightAnim, {
-                    toValue: DEFAULT_OPEN_HEIGHT,
-                    useNativeDriver: false,
-                    tension: 50,
-                    friction: 8,
-                }),
-            ]).start();
-        } else {
-            Animated.parallel([
-                Animated.spring(chatOpacityAnim, {
-                    toValue: 0.6,
-                    useNativeDriver: false,
-                    tension: 50,
-                    friction: 8,
-                }),
-                Animated.spring(chatHeightAnim, {
-                    toValue: MIN_CHAT_HEIGHT,
-                    useNativeDriver: false,
-                    tension: 50,
-                    friction: 8,
-                }),
-            ]).start();
-        }
-    }, [isChatOpen]);
 
     const handleSendMessage = () => {
         if (chatInput.trim()) {
@@ -415,46 +364,33 @@ export const BattleItem = ({
     };
 
     useEffect(() => {
-        if (isChatOpen && chatMessages.length > 0) {
+        if (chatMessages.length > 0) {
             setTimeout(() => {
                 chatScrollRef.current?.scrollToEnd({ animated: true });
-            }, 100);
+            }, 80);
         }
-    }, [chatMessages.length, isChatOpen]);
+    }, [chatMessages.length]);
 
     return (
         <View style={styles.container}>
-            {isChatOpen && (
-                <TouchableOpacity
-                    style={styles.chatOverlay}
-                    activeOpacity={1}
-                    onPress={() => setIsChatOpen(false)}
-                />
-            )}
-
             {/* Left Video */}
             <View style={styles.videoWrapper}>
-                <View style={styles.videoContainer}>
-                    <View style={[styles.frameBorder, { borderColor: '#000000' }]}>
-                        <View style={styles.frameInner}>
-                            <VideoView
-                                player={playerA}
-                                style={styles.video}
-                                contentFit="cover"
-                                nativeControls={false}
-                                surfaceType="textureView"
-                            />
-                            <LinearGradient
-                                colors={['transparent', 'rgba(0, 0, 0, 0.3)', 'rgba(0, 0, 0, 0.7)']}
-                                start={{ x: 0, y: 0 }}
-                                end={{ x: 0, y: 1 }}
-                                style={styles.videoOverlay}
-                            />
-                        </View>
-                    </View>
+                <View style={styles.frameInner}>
+                    <VideoView
+                        player={playerA}
+                        style={styles.video}
+                        contentFit="cover"
+                        nativeControls={false}
+                        surfaceType="textureView"
+                    />
+                    <LinearGradient
+                        colors={['transparent', 'rgba(0,0,0,0.15)', 'rgba(0,0,0,0.55)']}
+                        style={styles.videoOverlay}
+                        pointerEvents="none"
+                    />
                     <View style={styles.labelContainer}>
                         <View style={[styles.labelBadge, { borderColor: streamerA.color }]}>
-                            <Text style={styles.labelText}>LIVE A</Text>
+                            <Text style={styles.labelText}>{streamerA.name}</Text>
                         </View>
                     </View>
                 </View>
@@ -462,27 +398,22 @@ export const BattleItem = ({
 
             {/* Right Video */}
             <View style={styles.videoWrapper}>
-                <View style={styles.videoContainer}>
-                    <View style={[styles.frameBorder, { borderColor: '#000000' }]}>
-                        <View style={styles.frameInner}>
-                            <VideoView
-                                player={playerB}
-                                style={styles.video}
-                                contentFit="cover"
-                                nativeControls={false}
-                                surfaceType="textureView"
-                            />
-                            <LinearGradient
-                                colors={['transparent', 'rgba(0, 0, 0, 0.3)', 'rgba(0, 0, 0, 0.7)']}
-                                start={{ x: 0, y: 0 }}
-                                end={{ x: 0, y: 1 }}
-                                style={styles.videoOverlay}
-                            />
-                        </View>
-                    </View>
+                <View style={styles.frameInner}>
+                    <VideoView
+                        player={playerB}
+                        style={styles.video}
+                        contentFit="cover"
+                        nativeControls={false}
+                        surfaceType="textureView"
+                    />
+                    <LinearGradient
+                        colors={['transparent', 'rgba(0,0,0,0.15)', 'rgba(0,0,0,0.55)']}
+                        style={styles.videoOverlay}
+                        pointerEvents="none"
+                    />
                     <View style={styles.labelContainer}>
                         <View style={[styles.labelBadge, { borderColor: streamerB.color }]}>
-                            <Text style={styles.labelText}>LIVE B</Text>
+                            <Text style={styles.labelText}>{streamerB.name}</Text>
                         </View>
                     </View>
                 </View>
@@ -499,7 +430,7 @@ export const BattleItem = ({
             </View>
 
             {/* VS Badge */}
-            <View style={styles.vsContainer}>
+            <View style={styles.vsContainer} pointerEvents="none">
                 <Image
                     source={require('../../../assets/Adobe Express - file.png')}
                     style={styles.vsImage}
@@ -508,163 +439,100 @@ export const BattleItem = ({
             </View>
 
             {/* Score Bar */}
-            <View style={styles.scoreContainer}>
+            <View style={styles.scoreContainer} pointerEvents="none">
                 <View style={styles.scoreRow}>
-                    <Text style={[styles.scoreText, { color: streamerA.color }]}>
-                        {streamerA.name}: {displayScoreA.toLocaleString('pt-BR')}
+                    <Text style={[styles.scoreText, { color: streamerA.color }]} numberOfLines={1}>
+                        {streamerA.name} · {displayScoreA.toLocaleString('pt-BR')}
                     </Text>
                     <Text style={styles.timerText}>{formatTimer(timer)}</Text>
-                    <Text style={[styles.scoreText, { color: streamerB.color }]}>
-                        {streamerB.name}: {displayScoreB.toLocaleString('pt-BR')}
+                    <Text style={[styles.scoreText, { color: streamerB.color, textAlign: 'right' }]} numberOfLines={1}>
+                        {streamerB.name} · {displayScoreB.toLocaleString('pt-BR')}
                     </Text>
                 </View>
                 <View style={styles.progressBar}>
-                    <Animated.View 
+                    <Animated.View
                         style={[
-                            styles.progressFill, 
-                            { 
+                            styles.progressFill,
+                            {
                                 width: animatedProgressA.interpolate({
                                     inputRange: [0, 100],
                                     outputRange: ['0%', '100%'],
                                 }),
-                                backgroundColor: streamerA.color 
-                            }
-                        ]} 
+                                backgroundColor: streamerA.color,
+                            },
+                        ]}
                     />
-                    <Animated.View 
+                    <Animated.View
                         style={[
-                            styles.progressFill, 
-                            { 
+                            styles.progressFill,
+                            {
                                 width: animatedProgressA.interpolate({
                                     inputRange: [0, 100],
                                     outputRange: ['100%', '0%'],
                                 }),
-                                backgroundColor: streamerB.color 
-                            }
-                        ]} 
+                                backgroundColor: streamerB.color,
+                            },
+                        ]}
                     />
                 </View>
             </View>
 
-            {/* Chat Section */}
-            <View style={styles.chatContainerWrapper}>
-                <Animated.View
-                    style={[
-                        styles.chatSection,
-                        {
-                            opacity: chatOpacityAnim,
-                            height: chatHeightAnim,
-                        },
-                    ]}
+            {/* Chat flutuante estilo TikTok */}
+            <View style={[styles.chatColumn, { bottom: bottomPad + 56 }]} pointerEvents="box-none">
+                <ScrollView
+                    ref={chatScrollRef}
+                    style={styles.chatScroll}
+                    contentContainerStyle={styles.chatContent}
+                    showsVerticalScrollIndicator={false}
+                    nestedScrollEnabled
                 >
-                    <LinearGradient
-                        colors={
-                            isChatOpen
-                                ? ['rgba(0, 0, 0, 0.95)', 'rgba(10, 10, 26, 0.9)', 'rgba(26, 26, 46, 0.85)']
-                                : ['rgba(0, 0, 0, 0.4)', 'rgba(10, 10, 26, 0.3)', 'rgba(26, 26, 46, 0.2)']
-                        }
-                        style={styles.chatGradientBackground}
-                    >
-                        {isChatOpen ? (
-                            <View style={styles.chatContentWrapper}>
-                                <View style={styles.chatHeader}>
-                                    <View style={styles.chatHeaderLeft}>
-                                        <Ionicons name="chatbubbles" size={20} color={streamerA.color} />
-                                        <Text style={styles.chatHeaderText}>Chat ao vivo</Text>
-                                    </View>
-                                    <View style={styles.chatHeaderRight}>
-                                        <View style={[styles.chatCountBadge, { borderColor: streamerA.color }]}>
-                                            <Text style={styles.chatCount}>{chatMessages.length}</Text>
-                                        </View>
-                                        <TouchableOpacity
-                                            style={styles.chatCloseButton}
-                                            onPress={() => setIsChatOpen(false)}
-                                            activeOpacity={0.7}
-                                        >
-                                            <Ionicons name="chevron-down" size={20} color="#fff" />
-                                        </TouchableOpacity>
-                                    </View>
-                                </View>
-
-                                <ScrollView
-                                    ref={chatScrollRef}
-                                    style={styles.chatMessages}
-                                    contentContainerStyle={styles.chatContent}
-                                    showsVerticalScrollIndicator={false}
-                                    keyboardShouldPersistTaps="handled"
-                                >
-                                    {chatMessages.map((msg, index) => (
-                                        <View
-                                            key={msg.id}
-                                            style={[
-                                                styles.chatMessage,
-                                                index === chatMessages.length - 1 && styles.chatMessageLast,
-                                            ]}
-                                        >
-                                            <Text style={[styles.chatUser, { color: streamerA.color }]}>
-                                                {msg.user}:
-                                            </Text>
-                                            <Text style={styles.chatText}>{msg.message}</Text>
-                                        </View>
-                                    ))}
-                                </ScrollView>
-
-                                <KeyboardAvoidingView
-                                    behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-                                    keyboardVerticalOffset={Platform.OS === 'ios' ? 12 : 0}
-                                >
-                                    <View style={styles.chatInputContainer}>
-                                        <TouchableOpacity
-                                            style={styles.giftButton}
-                                            onPress={() => setShowGiftsModal(true)}
-                                            activeOpacity={0.7}
-                                        >
-                                            <LinearGradient
-                                                colors={[streamerA.color, streamerB.color]}
-                                                style={styles.giftButtonGradient}
-                                            >
-                                                <Ionicons name="gift" size={20} color="#FFFFFF" />
-                                            </LinearGradient>
-                                        </TouchableOpacity>
-                                        <TextInput
-                                            style={[styles.chatInput, { borderColor: streamerA.color + '50' }]}
-                                            placeholder="Digite sua mensagem..."
-                                            placeholderTextColor="rgba(255, 255, 255, 0.5)"
-                                            value={chatInput}
-                                            onChangeText={setChatInput}
-                                            multiline={false}
-                                            returnKeyType="send"
-                                            onSubmitEditing={handleSendMessage}
-                                        />
-                                        <TouchableOpacity
-                                            style={styles.sendButton}
-                                            onPress={handleSendMessage}
-                                            activeOpacity={0.7}
-                                        >
-                                            <LinearGradient
-                                                colors={[streamerA.color, streamerB.color]}
-                                                style={styles.sendButtonGradient}
-                                            >
-                                                <Ionicons name="send" size={18} color="#fff" />
-                                            </LinearGradient>
-                                        </TouchableOpacity>
-                                    </View>
-                                </KeyboardAvoidingView>
-                            </View>
-                        ) : (
-                            <TouchableOpacity
-                                style={styles.chatCollapsed}
-                                activeOpacity={0.8}
-                                onPress={() => setIsChatOpen(true)}
+                    {chatMessages.map((msg) => {
+                        const isSystem =
+                            msg.message.toLowerCase().includes('enviou') ||
+                            msg.message.toLowerCase().includes('entrou');
+                        return (
+                            <View
+                                key={msg.id}
+                                style={[styles.chatBubble, isSystem && styles.chatBubbleSystem]}
                             >
-                                <Ionicons name="chatbubbles" size={24} color="rgba(255, 255, 255, 0.7)" />
-                                <Text style={styles.chatCollapsedText}>
-                                    {chatMessages.length} mensagens
+                                <Text style={styles.chatLine}>
+                                    <Text style={[styles.chatUser, { color: streamerA.color }]}>
+                                        {msg.user}{' '}
+                                    </Text>
+                                    {msg.message}
                                 </Text>
-                            </TouchableOpacity>
-                        )}
-                    </LinearGradient>
-                </Animated.View>
+                            </View>
+                        );
+                    })}
+                </ScrollView>
+            </View>
+
+            {/* Barra inferior */}
+            <View style={[styles.bottomBar, { paddingBottom: bottomPad }]}>
+                <View style={styles.inputPill}>
+                    <TextInput
+                        style={styles.input}
+                        placeholder="Digite..."
+                        placeholderTextColor="rgba(255,255,255,0.45)"
+                        value={chatInput}
+                        onChangeText={setChatInput}
+                        returnKeyType="send"
+                        onSubmitEditing={handleSendMessage}
+                    />
+                    <TouchableOpacity onPress={handleSendMessage} hitSlop={8}>
+                        <Ionicons name="happy-outline" size={20} color="rgba(255,255,255,0.7)" />
+                    </TouchableOpacity>
+                </View>
+                <TouchableOpacity
+                    style={styles.giftBtn}
+                    activeOpacity={0.85}
+                    onPress={() => setShowGiftsModal(true)}
+                >
+                    <Ionicons name="gift" size={20} color="#111" />
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.actionBtn} activeOpacity={0.8}>
+                    <Ionicons name="share-outline" size={20} color="#fff" />
+                </TouchableOpacity>
             </View>
 
             {/* Modal de Presentes */}

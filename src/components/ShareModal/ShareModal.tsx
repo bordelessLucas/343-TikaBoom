@@ -27,6 +27,10 @@ interface ShareModalProps {
   mediaUrl?: string;
   title?: string;
   username?: string;
+  /** URL pronta (ex.: link de LIVE). Se passar, ignora buildPostShareUrl. */
+  shareUrl?: string;
+  /** Mensagem customizada do compartilhamento */
+  shareMessage?: string;
 }
 
 const { width } = Dimensions.get('window');
@@ -53,16 +57,20 @@ export const ShareModal = ({
   mediaUrl,
   title,
   username,
+  shareUrl,
+  shareMessage,
 }: ShareModalProps) => {
   const insets = useSafeAreaInsets();
   const [busy, setBusy] = useState(false);
 
   const payload = (): SharePayload => {
-    const url = buildPostShareUrl(postId, mediaUrl);
-    const author = username ? `@${username}` : 'TikaBoom';
+    const url = shareUrl || buildPostShareUrl(postId, mediaUrl);
+    const author = username ? `@${username.replace(/^@/, '')}` : 'TikaBoom';
     return {
       title: title || 'Post no TikaBoom',
-      message: `Olha isso no TikaBoom — ${author}${title ? `: ${title}` : ''}`,
+      message:
+        shareMessage ||
+        `Olha isso no TikaBoom - ${author}${title ? `: ${title}` : ''}`,
       url,
     };
   };
