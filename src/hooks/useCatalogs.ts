@@ -73,16 +73,35 @@ export function useLiveGiftCatalog({ includeInactive = false, enabled = true }: 
   return { gifts, loading, reload };
 }
 
-/** Biblioteca de sons vinda do servidor, com atualização em tempo real. */
+/** Une catálogo local (Mixkit + SoundHelix) com uploads do servidor/admin. */
+function mergeSoundCatalog(server: CatalogSound[]): CatalogSound[] {
+  const map = new Map<string, CatalogSound>();
+  FALLBACK_SOUNDS.forEach((s, i) => {
+    map.set(s.id, { ...s, sortOrder: s.sortOrder ?? i });
+  });
+  // Servidor vence em conflito (admin pode editar/desativar)
+  server.forEach((s) => {
+    map.set(s.id, s);
+  });
+  return Array.from(map.values()).sort(
+    (a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999) || a.title.localeCompare(b.title)
+  );
+}
+
+/** Biblioteca de sons: local ampliado + servidor, com realtime. */
 export function useSoundCatalog({ includeInactive = false, enabled = true }: Options = {}) {
   const [tracks, setTracks] = useState<CatalogSound[]>(FALLBACK_SOUNDS);
   const [loading, setLoading] = useState(true);
 
   const reload = useCallback(async () => {
     try {
-      setTracks(await soundCatalogService.list(includeInactive));
+      const server = await soundCatalogService.list(includeInactive);
+      const merged = mergeSoundCatalog(server).filter((s) =>
+        includeInactive ? true : s.active !== false
+      );
+      setTracks(merged);
     } catch {
-      // mantém o que já temos (cache/fallback)
+      setTracks(FALLBACK_SOUNDS);
     } finally {
       setLoading(false);
     }

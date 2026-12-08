@@ -14,27 +14,28 @@ import {
     KeyboardAvoidingView,
     ScrollView,
     StyleSheet,
+    BackHandler,
+    ActivityIndicator,
 } from 'react-native';
-import { CameraView, CameraType, useCameraPermissions } from 'expo-camera';
+import { CameraView, CameraType, useCameraPermissions, Camera } from 'expo-camera';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { MaterialIcons, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { auth } from '../../lib/supabase';
+import { auth, supabase } from '../../lib/supabase';
+import {
+    NativeDailyCall,
+    type NativeDailyCallHandle,
+    type LiveChatMessage,
+} from '../../components/LiveRoom/NativeDailyCall';
 import { postsService } from '../../services/postsService';
 import { authService } from '../../services/authService';
 import { useNavigation } from '../../routes/NavigationContext';
 import { FilterOverlay } from '../../components/CameraFilters/FilterOverlay';
 import { FilterPicker } from '../../components/CameraFilters/FilterPicker';
-import { BeautyPanel } from '../../components/CameraFilters/BeautyPanel';
 import { EffectsPanel } from '../../components/CameraFilters/EffectsPanel';
 import { DeepArEffectsPanel } from '../../components/CameraFilters/DeepArEffectsPanel';
 import { DeepARCamera } from '../../components/DeepARCamera/DeepARCamera';
-import {
-    DEFAULT_BEAUTY,
-    BeautyConfig,
-    FaceEffectId,
-    FACE_EFFECTS,
-} from '../../lib/cameraFilters';
+import { FaceEffectId } from '../../lib/cameraFilters';
 import {
     isDeepArConfigured,
     mapFaceEffectToDeepAr,
@@ -52,7 +53,6 @@ import {
     isAnyLiveProviderConfigured,
     LiveProviderName,
 } from '../../services/liveProvider';
-import { LiveRoomWebView } from '../../components/LiveRoom/LiveRoomWebView';
 import { LiveTapOverlay } from '../../components/LiveTap/LiveTapOverlay';
 import { isTapPersisted } from '../../services/liveLikesService';
 import { LivePetOverlay } from '../../components/Pet/LivePetOverlay';
@@ -118,7 +118,7 @@ type TimerDelay = 0 | 3 | 5 | 10;
 type VideoDuration = 15 | 60 | 600; // 15s, 60s, 10min (600s)
 type CaptureMode = 'video' | 'photo';
 
-type CameraPanel = 'filters' | 'beauty' | 'effects' | 'settings' | 'guests' | null;
+type CameraPanel = 'filters' | 'effects' | 'settings' | 'guests' | null;
 
 interface CapturedMedia {
     id: string;
@@ -179,10 +179,8 @@ export const CreateVideo = () => {
     const [isPublishing, setIsPublishing] = useState(false);
     const [timerDelay, setTimerDelay] = useState<TimerDelay>(0);
     const [countdown, setCountdown] = useState<number | null>(null);
-    const [beautyOn, setBeautyOn] = useState(false);
     const [mirrorOn, setMirrorOn] = useState(false);
     const [filterId, setFilterId] = useState('normal');
-    const [beautyConfig, setBeautyConfig] = useState<BeautyConfig>(DEFAULT_BEAUTY);
     const [faceEffect, setFaceEffect] = useState<FaceEffectId>('none');
     const [deepArEffectId, setDeepArEffectId] = useState<DeepArEffectId>('none');
     const [livePanel, setLivePanel] = useState<CameraPanel>(null);
@@ -195,14 +193,22 @@ export const CreateVideo = () => {
     const [favoriteLive, setFavoriteLive] = useState(false);
     const [activeLiveId, setActiveLiveId] = useState<string | null>(null);
     const [liveRoomUrl, setLiveRoomUrl] = useState<string | null>(null);
+    const [liveToken, setLiveToken] = useState<string | null>(null);
+    const [liveHostName, setLiveHostName] = useState<string>('Host');
     const [liveProvider, setLiveProvider] = useState<LiveProviderName>('local');
     const [liveRoomName, setLiveRoomName] = useState<string | null>(null);
     const [liveStarting, setLiveStarting] = useState(false);
     const [maxGuests, setMaxGuests] = useState(4);
     const [liveGuests, setLiveGuests] = useState<LiveGuest[]>([]);
+    const [liveViewerCount, setLiveViewerCount] = useState(0);
+    const [liveRemoteCount, setLiveRemoteCount] = useState(0);
+    const [liveChat, setLiveChat] = useState<LiveChatMessage[]>([]);
+    const [liveChatInput, setLiveChatInput] = useState('');
+    const [showLiveChat, setShowLiveChat] = useState(true);
     const [deepArRemountKey, setDeepArRemountKey] = useState(0);
     /** Durante foto/gravação usa CameraView nativa (DeepAR WebView não grava) */
     const [nativeCaptureLock, setNativeCaptureLock] = useState(false);
+    const dailyCallRef = useRef<NativeDailyCallHandle | null>(null);
     const liveTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
     
@@ -237,13 +243,34 @@ export const CreateVideo = () => {
         loadPosts();
     }, []);
 
-    // Ao entrar na tela, começa sempre na câmera limpa (evita aba/painel preso)
+    // Ao entrar: câmera limpa, ou LIVE direto se veio do feed ("Iniciar live")
     useEffect(() => {
-        if (currentScreen === 'CreateVideo') {
-            setCreateMode('create');
-            setCreatePanel(null);
-            setLivePanel(null);
-        }
+        if (currentScreen !== 'CreateVideo') return;
+        let cancelled = false;
+        (async () => {
+            try {
+                const openLiveFlag = await AsyncStorage.getItem('@tikaboom_open_create_live');
+                if (openLiveFlag === '1') {
+                    await AsyncStorage.removeItem('@tikaboom_open_create_live');
+                    if (!cancelled) {
+                        setCreateMode('live');
+                        setCreatePanel(null);
+                        setLivePanel(null);
+                    }
+                    return;
+                }
+            } catch {
+                // ignore
+            }
+            if (!cancelled) {
+                setCreateMode('create');
+                setCreatePanel(null);
+                setLivePanel(null);
+            }
+        })();
+        return () => {
+            cancelled = true;
+        };
     }, [currentScreen]);
 
     useEffect(() => {
@@ -251,6 +278,38 @@ export const CreateVideo = () => {
             requestPermission().catch(() => {});
         }
     }, [permission, requestPermission]);
+
+    // Tem que ficar ANTES de qualquer return — senão quebra a ordem dos hooks
+    useEffect(() => {
+        if (currentScreen !== 'CreateVideo') return;
+        const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+            if (showGalleryModal) {
+                setShowGalleryModal(false);
+                return true;
+            }
+            if (showPublishModal) {
+                setShowPublishModal(false);
+                return true;
+            }
+            if (createMode === 'live' && !isLiveOn) {
+                setCreateMode('create');
+                return true;
+            }
+            setCreatePanel(null);
+            setLivePanel(null);
+            setCreateMode('create');
+            navigate('Home');
+            return true;
+        });
+        return () => sub.remove();
+    }, [
+        currentScreen,
+        createMode,
+        isLiveOn,
+        showGalleryModal,
+        showPublishModal,
+        navigate,
+    ]);
 
     // Fallback: nunca deixar a UI travada se onCameraReady não disparar
     useEffect(() => {
@@ -292,6 +351,44 @@ export const CreateVideo = () => {
         }
         return liveGuestsService.subscribeLiveGuests(activeLiveId, setLiveGuests);
     }, [isLiveOn, activeLiveId]);
+
+    // Contagem de espectadores (DB) enquanto no ar
+    useEffect(() => {
+        if (!isLiveOn || !activeLiveId || activeLiveId.startsWith('daily_') || activeLiveId.startsWith('lk_')) {
+            if (!isLiveOn) setLiveViewerCount(0);
+            return;
+        }
+        let alive = true;
+        const pull = async () => {
+            const live = await livesService.getLive(activeLiveId).catch(() => null);
+            if (alive && live) setLiveViewerCount(live.viewerCount || 0);
+        };
+        pull();
+        const channel = supabase
+            .channel(`live-viewers:${activeLiveId}`)
+            .on(
+                'postgres_changes',
+                { event: 'UPDATE', schema: 'public', table: 'lives', filter: `id=eq.${activeLiveId}` },
+                (payload: any) => {
+                    const n = payload?.new?.viewer_count;
+                    if (typeof n === 'number') setLiveViewerCount(n);
+                }
+            )
+            .subscribe();
+        return () => {
+            alive = false;
+            supabase.removeChannel(channel);
+        };
+    }, [isLiveOn, activeLiveId]);
+
+    useEffect(() => {
+        if (!isLiveOn) {
+            setLiveChat([]);
+            setLiveChatInput('');
+            setLiveRemoteCount(0);
+            setShowLiveChat(true);
+        }
+    }, [isLiveOn]);
 
     // Pet na LIVE: a escolha vale já na prévia e é enviada quando a live começa
     const [petOnLive, setPetOnLive] = useState(false);
@@ -426,13 +523,14 @@ export const CreateVideo = () => {
             setIsLiveOn(false);
             setActiveLiveId(null);
             setLiveRoomUrl(null);
+            setLiveToken(null);
             setLiveRoomName(null);
             setLiveProvider('local');
             setLiveGuests([]);
             setLivePanel(null);
             setDeepArFailed(false);
             setDeepArRemountKey((k) => k + 1);
-            Alert.alert('LIVE', 'Transmissão encerrada. Efeitos AR de volta.');
+            Alert.alert('LIVE', 'Transmissão encerrada.');
             return;
         }
 
@@ -455,6 +553,18 @@ export const CreateVideo = () => {
                 throw new Error(
                     'Configure EXPO_PUBLIC_LIVEKIT_URL (recomendado) ou EXPO_PUBLIC_DAILY_API_KEY no .env.'
                 );
+            }
+
+            // Daily RN SDK precisa de câmera+mic liberados ANTES do join
+            if (!permission?.granted) {
+                const cam = await requestPermission();
+                if (!cam.granted) {
+                    throw new Error('Permita o acesso à câmera para transmitir.');
+                }
+            }
+            const mic = await Camera.requestMicrophonePermissionsAsync();
+            if (!mic.granted) {
+                throw new Error('Permita o acesso ao microfone para transmitir.');
             }
 
             await livesService.endActiveLivesForHost(user.uid).catch(() => {});
@@ -504,6 +614,7 @@ export const CreateVideo = () => {
                         id: sessionId,
                         roomName: prepared.roomName,
                         roomUrl: prepared.roomUrl,
+                        token: prepared.token,
                         embedUrl: prepared.embedUrl,
                         provider: prepared.provider,
                         title,
@@ -517,10 +628,12 @@ export const CreateVideo = () => {
             setActiveLiveId(sessionId);
             setLiveProvider(prepared.provider);
             setLiveRoomName(prepared.roomName);
-            setLiveRoomUrl(prepared.embedUrl);
+            setLiveRoomUrl(prepared.roomUrl);
+            setLiveToken(prepared.token || null);
+            setLiveHostName(hostDisplayName);
             setFacing('front');
-            setIsLiveOn(true);
             setLivePanel(null);
+            setIsLiveOn(true);
         } catch (e: any) {
             console.error('Erro ao iniciar LIVE:', e);
             Alert.alert('Erro', e?.message || 'Não foi possível iniciar a LIVE');
@@ -677,11 +790,6 @@ export const CreateVideo = () => {
 
     const publishPost = async () => {
         if (!mediaToPublish || isPublishing) return;
-        
-        if (!postTitle.trim()) {
-            Alert.alert('Atenção', 'Por favor, adicione um título ao seu post');
-            return;
-        }
 
         const user = auth.currentUser;
         if (!user) {
@@ -732,6 +840,11 @@ export const CreateVideo = () => {
                 .filter(tag => tag.startsWith('#'))
                 .map(tag => tag.trim().toLowerCase());
 
+            const resolvedTitle =
+                postTitle.trim() ||
+                postDescription.trim().slice(0, 80) ||
+                (mediaToPublish.type === 'video' ? 'Vídeo' : 'Foto');
+
             // Criar post no Supabase
             const postId = await postsService.createPost({
                 authorId: user.uid,
@@ -741,7 +854,7 @@ export const CreateVideo = () => {
                 mediaType: mediaToPublish.type,
                 mediaURL,
                 thumbnailURL,
-                title: postTitle.trim(),
+                title: resolvedTitle,
                 description: postDescription.trim(),
                 hashtags,
                 isPrivate: isPrivatePost,
@@ -749,6 +862,7 @@ export const CreateVideo = () => {
                 soundTitle: mediaToPublish.sound?.title,
                 soundArtist: mediaToPublish.sound?.artist,
                 soundUrl: mediaToPublish.sound?.url,
+                soundCredit: mediaToPublish.sound?.credit,
             });
 
             // Salvar também no AsyncStorage para compatibilidade
@@ -756,7 +870,7 @@ export const CreateVideo = () => {
                 id: postId,
                 mediaUri: mediaURL,
                 mediaType: mediaToPublish.type,
-                title: postTitle.trim(),
+                title: resolvedTitle,
                 description: postDescription.trim(),
                 hashtags,
                 isPrivate: isPrivatePost,
@@ -794,7 +908,20 @@ export const CreateVideo = () => {
     };
 
     if (!permission && !cameraGranted) {
-        return <View style={styles.container} />;
+        return (
+            <View style={styles.container}>
+                <View style={styles.permissionContainer}>
+                    <ActivityIndicator size="large" color="#C0F93C" />
+                    <Text style={[styles.permissionText, { marginTop: 16 }]}>Abrindo câmera…</Text>
+                    <TouchableOpacity
+                        style={[styles.permissionButton, { marginTop: 20, backgroundColor: '#333' }]}
+                        onPress={() => navigate('Home')}
+                    >
+                        <Text style={styles.permissionButtonText}>Voltar</Text>
+                    </TouchableOpacity>
+                </View>
+            </View>
+        );
     }
 
     if (!cameraGranted) {
@@ -814,18 +941,71 @@ export const CreateVideo = () => {
         );
     }
 
-    const toggleCameraFacing = () => {
+    const toggleCameraFacing = async () => {
         if (isRecordingRef.current) return;
+        if (isLiveOn && liveProvider === 'daily' && liveRoomUrl) {
+            try {
+                setTorchOn(false);
+                await dailyCallRef.current?.cycleCamera();
+                setFacing((current) => (current === 'back' ? 'front' : 'back'));
+            } catch (e: any) {
+                Alert.alert('Câmera', e?.message || 'Não foi possível virar a câmera.');
+            }
+            return;
+        }
         setTorchOn(false);
         setFacing((current) => (current === 'back' ? 'front' : 'back'));
     };
 
-    const toggleTorch = () => {
-        if (facing === 'front') {
-            Alert.alert('Flash', 'O flash só funciona na câmera traseira.');
+    const toggleTorch = async () => {
+        if (isLiveOn && liveProvider === 'daily' && liveRoomUrl) {
+            const next = !torchOn;
+            if (facing === 'front' && next) {
+                try {
+                    await dailyCallRef.current?.cycleCamera();
+                    setFacing('back');
+                } catch {
+                    // segue tentando o torch
+                }
+            }
+            const ok = await dailyCallRef.current?.setTorch(next);
+            if (!ok) {
+                Alert.alert(
+                    'Flash',
+                    'O flash pode não estar disponível nesta transmissão. Tente a câmera traseira.'
+                );
+            }
+            setTorchOn(next);
             return;
         }
-        setTorchOn(prev => !prev);
+        if (facing === 'front') {
+            // Flash só na traseira — vira a câmera e liga
+            setFacing('back');
+            setTorchOn(true);
+            return;
+        }
+        setTorchOn((prev) => !prev);
+    };
+
+    const pushLiveChat = (msg: LiveChatMessage) => {
+        setLiveChat((prev) => [...prev.slice(-40), msg]);
+    };
+
+    const sendHostChat = () => {
+        const text = liveChatInput.trim();
+        if (!text) return;
+        const ok = dailyCallRef.current?.sendChat(text);
+        if (ok) {
+            pushLiveChat({
+                id: `host_${Date.now()}`,
+                from: liveHostName || 'Você',
+                text,
+                at: Date.now(),
+            });
+            setLiveChatInput('');
+        } else {
+            Alert.alert('Chat', 'Aguarde conectar na LIVE para enviar mensagens.');
+        }
     };
 
     const cycleTimer = () => {
@@ -924,7 +1104,7 @@ export const CreateVideo = () => {
 
                 const saved = await saveCapturedMedia(mediaData);
                 if (saved) {
-                    setSelectedMedia(mediaData);
+                    openPublishModal(mediaData);
                 } else {
                     Alert.alert('Aviso', 'Vídeo gravado mas não foi possível salvar');
                 }
@@ -985,8 +1165,7 @@ export const CreateVideo = () => {
             };
             
             await saveCapturedMedia(mediaData);
-            // Revisar foto antes de publicar
-            setSelectedMedia(mediaData);
+            openPublishModal(mediaData);
             
         } catch (error: any) {
             console.error('❌ Erro:', error);
@@ -1007,19 +1186,12 @@ export const CreateVideo = () => {
     const applyFaceEffect = (id: FaceEffectId) => {
         setFaceEffect(id);
         setDeepArEffectId(mapFaceEffectToDeepAr(id));
-        if (id === 'beauty' || id === 'doll' || id === 'anime' || id === 'flower') {
-            setBeautyOn(true);
-        }
-        if (id === 'none') {
-            setBeautyOn(false);
-        }
     };
 
     const clearAllFilters = () => {
         setFilterId('normal');
         setFaceEffect('none');
         setDeepArEffectId('none');
-        setBeautyOn(false);
         setCreatePanel(null);
         setLivePanel(null);
     };
@@ -1044,6 +1216,7 @@ export const CreateVideo = () => {
             setIsLiveOn(false);
             setActiveLiveId(null);
             setLiveRoomUrl(null);
+            setLiveToken(null);
             setLiveRoomName(null);
             setLiveGuests([]);
         }
@@ -1055,7 +1228,8 @@ export const CreateVideo = () => {
     const renderLiveScreen = () => {
         const liveTop = safe.paddingTop;
         const liveBottom = Math.max(safe.insets.bottom, 10);
-        const useDeepAr = deepArEnabled;
+        const useDeepAr =
+            deepArEnabled && deepArEffectId !== 'none' && !torchOn;
 
         if (!cameraGranted) {
             return (
@@ -1074,48 +1248,62 @@ export const CreateVideo = () => {
             <View style={styles.liveContainer}>
                 <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
 
-                {isLiveOn && liveRoomUrl ? (
-                    <LiveRoomWebView roomUrl={liveRoomUrl} style={StyleSheet.absoluteFillObject} />
-                ) : useDeepAr ? (
-                    <DeepARCamera
-                        key={`deepar-${facing}-${deepArRemountKey}`}
-                        style={StyleSheet.absoluteFillObject}
-                        effectId={deepArEffectId}
-                        facing={facing === 'back' ? 'back' : 'front'}
-                        onReady={() => {
-                            setCameraReady(true);
-                            setDeepArFailed(false);
-                        }}
-                        onError={(msg) => {
-                            console.warn('DeepAR falhou, usando câmera local:', msg);
-                            setDeepArFailed(true);
-                        }}
-                    />
-                ) : (
-                    <CameraView
-                        style={StyleSheet.absoluteFill}
-                        facing={facing}
-                        mode="video"
-                        mute={false}
-                        enableTorch={torchOn && facing === 'back'}
-                        mirror={mirrorOn || facing === 'front'}
-                        ref={cameraRef}
-                        onCameraReady={() => setCameraReady(true)}
-                    />
-                )}
+                {/* Preview: câmera nativa. No ar: Daily RN SDK (WebRTC nativo no app). */}
+                <View style={styles.cameraLayer} pointerEvents="none">
+                    {isLiveOn && liveRoomUrl && liveProvider === 'daily' ? (
+                        <NativeDailyCall
+                            ref={dailyCallRef}
+                            roomUrl={liveRoomUrl}
+                            token={liveToken}
+                            userName={liveHostName}
+                            publish
+                            style={styles.camera}
+                            onError={(msg) => Alert.alert('LIVE', msg)}
+                            onRemoteCountChange={setLiveRemoteCount}
+                            onChatMessage={pushLiveChat}
+                        />
+                    ) : isLiveOn ? (
+                        <View style={[styles.camera, styles.liveCameraHandoff]}>
+                            <Text style={styles.liveCameraHandoffText}>
+                                Configure EXPO_PUBLIC_DAILY_API_KEY para transmitir nativo no app.
+                            </Text>
+                        </View>
+                    ) : useDeepAr ? (
+                        <DeepARCamera
+                            key={`deepar-${facing}-${deepArRemountKey}`}
+                            style={styles.camera}
+                            effectId={deepArEffectId}
+                            facing={facing === 'back' ? 'back' : 'front'}
+                            onReady={() => {
+                                setCameraReady(true);
+                                setDeepArFailed(false);
+                            }}
+                            onError={(msg) => {
+                                console.warn('DeepAR falhou, usando câmera local:', msg);
+                                setDeepArFailed(true);
+                            }}
+                        />
+                    ) : (
+                        <CameraView
+                            style={styles.camera}
+                            facing={facing}
+                            mode="video"
+                            mute={false}
+                            enableTorch={torchOn && facing === 'back'}
+                            mirror={mirrorOn || facing === 'front'}
+                            ref={cameraRef}
+                            onCameraReady={() => setCameraReady(true)}
+                        />
+                    )}
+                </View>
 
-                {!isLiveOn || !liveRoomUrl ? (
-                    <FilterOverlay
-                        filterId={filterId}
-                        beautyOn={beautyOn}
-                        beauty={beautyConfig}
-                        faceEffect={useDeepAr ? 'none' : faceEffect}
-                        facing={facing}
-                        interactive={false}
-                    />
-                ) : null}
+                <FilterOverlay
+                    filterId={filterId}
+                    faceEffect={isLiveOn ? 'none' : 'none'}
+                    facing={facing}
+                    interactive={false}
+                />
 
-                {/* Tap Tap (host): contador de curtidas + corações dos espectadores */}
                 {isLiveOn && activeLiveId && isTapPersisted(activeLiveId) ? (
                     <LiveTapOverlay
                         liveId={activeLiveId}
@@ -1126,40 +1314,132 @@ export const CreateVideo = () => {
                         safeBottom={liveBottom}
                         counterTop={liveTop + 52}
                         originRight={32}
-                        originBottom={liveBottom + 230}
+                        originBottom={liveBottom + 140}
                     />
                 ) : null}
 
-                <LivePetOverlay pet={petOnLive ? hostPet : null} left={12} bottom={liveBottom + 240} />
+                {isLiveOn ? (
+                    <LivePetOverlay pet={petOnLive ? hostPet : null} left={12} bottom={liveBottom + 140} />
+                ) : null}
 
-                {/* Chrome por cima da câmera nativa — sempre visível */}
-                <View style={styles.floatingChrome} pointerEvents="box-none">
-                    <View style={[styles.topChrome, { paddingTop: liveTop }]}>
-                        <TouchableOpacity onPress={exitCamera} style={styles.backButton}>
-                            <Ionicons name="arrow-back" size={26} color="#FFFFFF" />
-                        </TouchableOpacity>
+                <TouchableOpacity
+                    onPress={exitCamera}
+                    style={[
+                        styles.exitFab,
+                        { top: Math.max(safe.insets.top, 8) + 6 },
+                        isLiveOn && { elevation: 0 },
+                    ]}
+                    hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+                    accessibilityLabel="Voltar"
+                    activeOpacity={0.85}
+                >
+                    <Ionicons name="chevron-back" size={26} color="#111111" />
+                </TouchableOpacity>
+
+                <View
+                    style={isLiveOn ? styles.floatingChromeLive : styles.floatingChrome}
+                    pointerEvents="box-none"
+                >
+                    <View
+                        style={[
+                            styles.topChrome,
+                            isLiveOn && styles.topChromeLive,
+                            { paddingTop: liveTop },
+                        ]}
+                        pointerEvents="box-none"
+                    >
+                        <View style={styles.liveTopSpacer} />
                         {isLiveOn ? (
-                            <View style={styles.liveRecDot}>
-                                <Text style={styles.liveRecDotText}>AO VIVO · {formatTime(liveSeconds)}</Text>
+                            <View style={styles.liveRecCluster}>
+                                <View style={styles.liveRecDot}>
+                                    <Text style={styles.liveRecDotText}>
+                                        AO VIVO · {formatTime(liveSeconds)}
+                                    </Text>
+                                </View>
+                                <View style={styles.liveViewerPill}>
+                                    <Ionicons name="eye" size={14} color="#fff" />
+                                    <Text style={styles.liveViewerPillText}>
+                                        {Math.max(liveViewerCount, liveRemoteCount)}
+                                    </Text>
+                                </View>
                             </View>
                         ) : (
                             <Text style={styles.liveHeaderTitle}>LIVE</Text>
                         )}
-                        <TouchableOpacity
-                            style={styles.refreshButton}
-                            onPress={() => setFacing((c) => (c === 'back' ? 'front' : 'back'))}
-                        >
-                            <Ionicons name="camera-reverse" size={26} color="#FFFFFF" />
-                        </TouchableOpacity>
+                        <View style={styles.liveTopActions}>
+                            {isLiveOn ? (
+                                <TouchableOpacity
+                                    style={[styles.refreshButton, showLiveChat && styles.refreshButtonActive]}
+                                    onPress={() => setShowLiveChat((v) => !v)}
+                                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                >
+                                    <Ionicons name="chatbubbles" size={22} color="#FFFFFF" />
+                                </TouchableOpacity>
+                            ) : null}
+                            <TouchableOpacity
+                                style={[styles.refreshButton, torchOn && styles.refreshButtonActive]}
+                                onPress={toggleTorch}
+                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                            >
+                                <Ionicons name={torchOn ? 'flash' : 'flash-off'} size={22} color="#FFFFFF" />
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                                style={styles.refreshButton}
+                                onPress={toggleCameraFacing}
+                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                            >
+                                <Ionicons name="camera-reverse" size={24} color="#FFFFFF" />
+                            </TouchableOpacity>
+                        </View>
                     </View>
 
-                    {livePanel && (
-                        <View style={[styles.createSheet, { bottom: 200 + liveBottom }]}>
+                    {isLiveOn && showLiveChat ? (
+                        <View style={[styles.liveChatDock, { bottom: 210 + liveBottom }]} pointerEvents="box-none">
+                            <ScrollView
+                                style={styles.liveChatList}
+                                contentContainerStyle={{ paddingBottom: 8 }}
+                                showsVerticalScrollIndicator={false}
+                            >
+                                {liveChat.length === 0 ? (
+                                    <Text style={styles.liveChatEmpty}>Chat da LIVE — mensagens dos espectadores</Text>
+                                ) : (
+                                    liveChat.map((m) => (
+                                        <View key={m.id} style={styles.liveChatRow}>
+                                            <Text style={styles.liveChatFrom}>{m.from}</Text>
+                                            <Text style={styles.liveChatText}>{m.text}</Text>
+                                        </View>
+                                    ))
+                                )}
+                            </ScrollView>
+                            <View style={styles.liveChatInputRow}>
+                                <TextInput
+                                    style={styles.liveChatInput}
+                                    value={liveChatInput}
+                                    onChangeText={setLiveChatInput}
+                                    placeholder="Responder no chat…"
+                                    placeholderTextColor="rgba(255,255,255,0.4)"
+                                    returnKeyType="send"
+                                    onSubmitEditing={sendHostChat}
+                                />
+                                <TouchableOpacity style={styles.liveChatSend} onPress={sendHostChat}>
+                                    <Ionicons name="send" size={18} color="#111" />
+                                </TouchableOpacity>
+                            </View>
+                        </View>
+                    ) : null}
+
+                    {livePanel ? (
+                        <View style={[styles.createSheet, { bottom: 210 + liveBottom }]}>
                             {livePanel === 'effects' &&
-                                (useDeepAr ? (
+                                (isDeepArConfigured() ? (
                                     <DeepArEffectsPanel
                                         selectedId={deepArEffectId}
-                                        onSelect={setDeepArEffectId}
+                                        onSelect={(id) => {
+                                            setDeepArFailed(false);
+                                            setTorchOn(false);
+                                            setDeepArEffectId(id);
+                                            if (id === 'none') setFaceEffect('none');
+                                        }}
                                         onClose={() => setLivePanel(null)}
                                     />
                                 ) : (
@@ -1172,21 +1452,7 @@ export const CreateVideo = () => {
                             {livePanel === 'filters' && (
                                 <FilterPicker
                                     selectedId={filterId}
-                                    onSelect={(id) => {
-                                        setFilterId(id);
-                                        if (id === 'normal') setBeautyOn(false);
-                                        else if (id === 'softglow' || id === 'peach') setBeautyOn(true);
-                                    }}
-                                    onClose={() => setLivePanel(null)}
-                                />
-                            )}
-                            {livePanel === 'beauty' && (
-                                <BeautyPanel
-                                    beauty={beautyConfig}
-                                    onChange={(next) => {
-                                        setBeautyConfig(next);
-                                        setBeautyOn(true);
-                                    }}
+                                    onSelect={setFilterId}
                                     onClose={() => setLivePanel(null)}
                                 />
                             )}
@@ -1278,9 +1544,16 @@ export const CreateVideo = () => {
                                 </View>
                             )}
                         </View>
-                    )}
+                    ) : null}
 
-                    <View style={[styles.bottomControls, { paddingBottom: liveBottom }]}>
+                    <View
+                        style={[
+                            styles.liveBottomBar,
+                            isLiveOn && styles.liveBottomBarOnAir,
+                            { paddingBottom: liveBottom },
+                        ]}
+                        pointerEvents="box-none"
+                    >
                         <View style={styles.liveActionRow}>
                             {isLiveOn ? (
                                 <TouchableOpacity
@@ -1291,39 +1564,37 @@ export const CreateVideo = () => {
                                     onPress={() => toggleLivePanel('guests')}
                                 >
                                     <Ionicons name="people" size={20} color="#FFF" />
-                                    <Text style={styles.liveActionText}>
-                                        {pendingGuests.length > 0
-                                            ? `Pedidos (${pendingGuests.length})`
-                                            : 'Convidados'}
-                                    </Text>
+                                    <Text style={styles.liveActionText}>Convidados</Text>
                                 </TouchableOpacity>
-                            ) : (
-                                <TouchableOpacity style={styles.liveActionBtn} onPress={exitCamera}>
-                                    <Ionicons name="arrow-back" size={20} color="#FFF" />
-                                    <Text style={styles.liveActionText}>Sair</Text>
-                                </TouchableOpacity>
-                            )}
+                            ) : null}
                             <TouchableOpacity
-                                style={styles.liveActionBtn}
-                                onPress={() => setFacing((c) => (c === 'back' ? 'front' : 'back'))}
+                                style={[styles.liveActionBtn, torchOn && styles.liveActionBtnActive]}
+                                onPress={toggleTorch}
                             >
+                                <Ionicons name={torchOn ? 'flash' : 'flash-off'} size={20} color="#FFF" />
+                                <Text style={styles.liveActionText}>Flash</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity style={styles.liveActionBtn} onPress={toggleCameraFacing}>
                                 <Ionicons name="camera-reverse" size={20} color="#FFF" />
-                                <Text style={styles.liveActionText}>Inverter</Text>
+                                <Text style={styles.liveActionText}>Virar</Text>
                             </TouchableOpacity>
                             <TouchableOpacity
-                                style={[styles.liveActionBtn, livePanel === 'filters' && styles.liveActionBtnActive]}
+                                style={[
+                                    styles.liveActionBtn,
+                                    livePanel === 'filters' && styles.liveActionBtnActive,
+                                ]}
                                 onPress={() => toggleLivePanel('filters')}
                             >
                                 <MaterialIcons name="filter-vintage" size={20} color="#FFF" />
                                 <Text style={styles.liveActionText}>Filtros</Text>
                             </TouchableOpacity>
                             <TouchableOpacity
-                                style={[styles.liveActionBtn, livePanel === 'effects' && styles.liveActionBtnActive]}
-                                onPress={() => {
-                                    setDeepArFailed(false);
-                                    setDeepArRemountKey((k) => k + 1);
-                                    toggleLivePanel('effects');
-                                }}
+                                style={[
+                                    styles.liveActionBtn,
+                                    (livePanel === 'effects' || deepArEffectId !== 'none') &&
+                                        styles.liveActionBtnActive,
+                                ]}
+                                onPress={() => toggleLivePanel('effects')}
                             >
                                 <MaterialIcons name="auto-awesome" size={20} color="#FFF" />
                                 <Text style={styles.liveActionText}>Efeitos</Text>
@@ -1332,9 +1603,6 @@ export const CreateVideo = () => {
                                 style={[styles.liveActionBtn, petOnLive && styles.liveActionBtnActive]}
                                 onPress={toggleLivePet}
                                 disabled={petBusy}
-                                accessibilityRole="button"
-                                accessibilityLabel={petOnLive ? 'Tirar o pet da live' : 'Levar o pet para a live'}
-                                accessibilityState={{ selected: petOnLive }}
                             >
                                 <MaterialIcons name="pets" size={20} color="#FFF" />
                                 <Text style={styles.liveActionText}>Pet</Text>
@@ -1344,41 +1612,55 @@ export const CreateVideo = () => {
                                 <Text style={[styles.liveActionText, { color: '#FF6B6B' }]}>Limpar</Text>
                             </TouchableOpacity>
                         </View>
-
-                        <TouchableOpacity
-                            style={[styles.liveStartButton, isLiveOn && styles.liveStopButton]}
-                            onPress={toggleLiveStream}
-                            disabled={liveStarting}
-                        >
-                            <Text style={[styles.liveStartButtonText, isLiveOn && styles.liveStopButtonText]}>
-                                {liveStarting ? 'Conectando…' : isLiveOn ? 'Encerrar LIVE' : 'Iniciar LIVE'}
-                            </Text>
-                        </TouchableOpacity>
-
-                        <View style={styles.bottomMenu}>
+                        {!isLiveOn ? (
+                            <>
+                                <TouchableOpacity
+                                    style={styles.liveStartButton}
+                                    onPress={toggleLiveStream}
+                                    disabled={liveStarting}
+                                >
+                                    <Text style={styles.liveStartButtonText}>
+                                        {liveStarting ? 'Conectando…' : 'Iniciar LIVE'}
+                                    </Text>
+                                </TouchableOpacity>
+                                <View style={styles.bottomMenu}>
+                                    <TouchableOpacity
+                                        style={styles.bottomMenuItem}
+                                        onPress={() => {
+                                            setLivePanel(null);
+                                            setCreateMode('create');
+                                        }}
+                                    >
+                                        <Text style={styles.bottomMenuText}>CÂMERA</Text>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity
+                                        style={styles.bottomMenuItem}
+                                        onPress={() => {
+                                            setLivePanel(null);
+                                            setCreateMode('create');
+                                            setShowGalleryModal(true);
+                                        }}
+                                    >
+                                        <Text style={styles.bottomMenuText}>CRIAR</Text>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity style={styles.bottomMenuItem}>
+                                        <Text style={[styles.bottomMenuText, styles.bottomMenuTextActive]}>
+                                            LIVE
+                                        </Text>
+                                    </TouchableOpacity>
+                                </View>
+                            </>
+                        ) : (
                             <TouchableOpacity
-                                style={styles.bottomMenuItem}
-                                onPress={() => {
-                                    setLivePanel(null);
-                                    setCreateMode('create');
-                                }}
+                                style={[styles.liveStartButton, styles.liveStopButton]}
+                                onPress={toggleLiveStream}
+                                disabled={liveStarting}
                             >
-                                <Text style={styles.bottomMenuText}>CÂMERA</Text>
+                                <Text style={[styles.liveStartButtonText, styles.liveStopButtonText]}>
+                                    Encerrar LIVE
+                                </Text>
                             </TouchableOpacity>
-                            <TouchableOpacity
-                                style={styles.bottomMenuItem}
-                                onPress={() => {
-                                    setLivePanel(null);
-                                    setCreateMode('create');
-                                    setShowGalleryModal(true);
-                                }}
-                            >
-                                <Text style={styles.bottomMenuText}>CRIAR</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity style={styles.bottomMenuItem}>
-                                <Text style={[styles.bottomMenuText, styles.bottomMenuTextActive]}>LIVE</Text>
-                            </TouchableOpacity>
-                        </View>
+                        )}
                     </View>
                 </View>
             </View>
@@ -1393,64 +1675,76 @@ export const CreateVideo = () => {
     const topInset = safe.paddingTop;
     const bottomInset = Math.max(safe.insets.bottom, 10);
     const timerLabel = timerDelay === 0 ? '' : `${timerDelay}s`;
-    const useDeepAr = deepArEnabled && !isRecording && !nativeCaptureLock;
+    // DeepAR só quando tem efeito selecionado — senão câmera nativa (flash/preta ok)
+    const useDeepAr =
+        deepArEnabled &&
+        deepArEffectId !== 'none' &&
+        !isRecording &&
+        !nativeCaptureLock &&
+        !torchOn;
 
     return (
         <View style={styles.container}>
             <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
 
-            {useDeepAr ? (
-                <DeepARCamera
-                    key={`deepar-cam-${facing}-${deepArRemountKey}`}
-                    style={styles.camera}
-                    effectId={deepArEffectId}
-                    facing={facing === 'back' ? 'back' : 'front'}
-                    onReady={() => {
-                        setCameraReady(true);
-                        setDeepArFailed(false);
-                    }}
-                    onError={(msg) => {
-                        console.warn('DeepAR falhou na câmera, usando nativa:', msg);
-                        setDeepArFailed(true);
-                    }}
-                />
-            ) : (
-                <CameraView
-                    style={styles.camera}
-                    facing={facing}
-                    mode="video"
-                    // Com som da galeria escolhido, grava sem microfone (sem eco da música)
-                    mute={!!selectedSound}
-                    enableTorch={torchOn && facing === 'back'}
-                    mirror={mirrorOn}
-                    ref={cameraRef}
-                    onCameraReady={() => setCameraReady(true)}
-                    onMountError={(e) => {
-                        console.error('Erro ao montar câmera:', e);
-                        setCameraReady(true);
-                        Alert.alert(
-                            'Câmera',
-                            'Não foi possível abrir a câmera. Feche outros apps que usam a câmera e tente de novo.'
-                        );
-                    }}
-                />
-            )}
+            <View style={styles.cameraLayer} pointerEvents="none">
+                {useDeepAr ? (
+                    <DeepARCamera
+                        key={`deepar-cam-${facing}-${deepArRemountKey}`}
+                        style={styles.camera}
+                        effectId={deepArEffectId}
+                        facing={facing === 'back' ? 'back' : 'front'}
+                        onReady={() => {
+                            setCameraReady(true);
+                            setDeepArFailed(false);
+                        }}
+                        onError={(msg) => {
+                            console.warn('DeepAR falhou na câmera, usando nativa:', msg);
+                            setDeepArFailed(true);
+                        }}
+                    />
+                ) : (
+                    <CameraView
+                        style={styles.camera}
+                        facing={facing}
+                        mode="video"
+                        // Com som da galeria escolhido, grava sem microfone (sem eco da música)
+                        mute={!!selectedSound}
+                        enableTorch={torchOn && facing === 'back'}
+                        mirror={mirrorOn || facing === 'front'}
+                        ref={cameraRef}
+                        onCameraReady={() => setCameraReady(true)}
+                        onMountError={(e) => {
+                            console.error('Erro ao montar câmera:', e);
+                            setCameraReady(true);
+                            Alert.alert(
+                                'Câmera',
+                                'Não foi possível abrir a câmera. Feche outros apps que usam a câmera e tente de novo.'
+                            );
+                        }}
+                    />
+                )}
+            </View>
 
             <FilterOverlay
                 filterId={filterId}
-                beautyOn={beautyOn}
-                beauty={beautyConfig}
-                faceEffect={useDeepAr ? 'none' : faceEffect}
+                faceEffect="none"
                 facing={facing}
                 interactive={false}
             />
 
-            <View style={styles.floatingChrome} pointerEvents="box-none">
-                <View style={[styles.topChrome, { paddingTop: topInset }]}>
-                    <TouchableOpacity onPress={exitCamera} style={styles.backButton}>
-                        <Ionicons name="arrow-back" size={26} color="#FFFFFF" />
-                    </TouchableOpacity>
+            <TouchableOpacity
+                onPress={exitCamera}
+                style={[styles.exitFab, { top: Math.max(safe.insets.top, 8) + 6 }]}
+                hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+                accessibilityLabel="Voltar"
+                activeOpacity={0.85}
+            >
+                <Ionicons name="chevron-back" size={26} color="#111111" />
+            </TouchableOpacity>
 
+            <View style={styles.floatingChrome} pointerEvents="box-none">
+                <View style={[styles.topChrome, { paddingTop: topInset }]} pointerEvents="box-none">
                     <TouchableOpacity
                         style={styles.addSoundButton}
                         activeOpacity={0.85}
@@ -1471,76 +1765,9 @@ export const CreateVideo = () => {
                         ) : null}
                     </TouchableOpacity>
 
-                    <TouchableOpacity style={styles.refreshButton} onPress={toggleCameraFacing}>
-                        <Ionicons name="camera-reverse" size={26} color="#FFFFFF" />
+                    <TouchableOpacity style={styles.refreshButton} onPress={toggleCameraFacing} disabled={isRecording}>
+                        <Ionicons name="camera-reverse" size={26} color={isRecording ? '#666' : '#FFFFFF'} />
                     </TouchableOpacity>
-                </View>
-
-                <View style={[styles.sideOptions, { top: topInset + 70 }]}>
-                    <TouchableOpacity style={[styles.sideOption, styles.sideOptionBg, torchOn && styles.sideOptionActive]} onPress={toggleTorch}>
-                        <Ionicons name={torchOn ? 'flash' : 'flash-off'} size={22} color={torchOn ? '#111' : '#FFF'} />
-                    </TouchableOpacity>
-
-                    <TouchableOpacity style={[styles.sideOption, styles.sideOptionBg, timerDelay > 0 && styles.sideOptionActive]} onPress={cycleTimer}>
-                        <MaterialIcons name="timer" size={22} color={timerDelay > 0 ? '#111' : '#FFF'} />
-                        {timerDelay > 0 && <Text style={styles.sideOptionBadge}>{timerLabel}</Text>}
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                        style={[styles.sideOption, styles.sideOptionBg, (beautyOn || createPanel === 'beauty') && styles.sideOptionActive]}
-                        onPress={() => {
-                            setBeautyOn(true);
-                            toggleCreatePanel('beauty');
-                        }}
-                    >
-                        <MaterialIcons name="auto-fix-high" size={22} color={beautyOn || createPanel === 'beauty' ? '#111' : '#FFF'} />
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                        style={[styles.sideOption, styles.sideOptionBg, (filterId !== 'normal' || createPanel === 'filters') && styles.sideOptionActive]}
-                        onPress={() => toggleCreatePanel('filters')}
-                    >
-                        <MaterialIcons name="filter-vintage" size={22} color={filterId !== 'normal' || createPanel === 'filters' ? '#111' : '#FFF'} />
-                    </TouchableOpacity>
-                    <Text style={styles.sideOptionLabel}>Filtros</Text>
-
-                    <TouchableOpacity
-                        style={[styles.sideOption, styles.sideOptionBg, selectedSound && styles.sideOptionActive]}
-                        disabled={isRecording}
-                        onPress={() => setShowSoundPicker(true)}
-                    >
-                        <MaterialIcons name="library-music" size={22} color={selectedSound ? '#111' : '#FFF'} />
-                    </TouchableOpacity>
-                    <Text style={styles.sideOptionLabel}>Sons</Text>
-
-                    <TouchableOpacity
-                        style={[
-                            styles.sideOption,
-                            styles.sideOptionBg,
-                            (deepArEffectId !== 'none' || faceEffect !== 'none' || createPanel === 'effects') &&
-                                styles.sideOptionActive,
-                        ]}
-                        onPress={() => {
-                            setDeepArFailed(false);
-                            setDeepArRemountKey((k) => k + 1);
-                            toggleCreatePanel('effects');
-                        }}
-                    >
-                        <MaterialIcons
-                            name="auto-awesome"
-                            size={22}
-                            color={
-                                deepArEffectId !== 'none' || faceEffect !== 'none' || createPanel === 'effects'
-                                    ? '#111'
-                                    : '#FFF'
-                            }
-                        />
-                    </TouchableOpacity>
-
-                    <TouchableOpacity style={[styles.sideOption, styles.sideOptionBg]} onPress={clearAllFilters}>
-                        <MaterialIcons name="block" size={22} color="#FF6B6B" />
-                    </TouchableOpacity>
-                    <Text style={styles.sideOptionLabel}>Limpar</Text>
                 </View>
 
                 {countdown !== null && (
@@ -1561,29 +1788,17 @@ export const CreateVideo = () => {
                         {createPanel === 'filters' && (
                             <FilterPicker
                                 selectedId={filterId}
-                                onSelect={(id) => {
-                                    setFilterId(id);
-                                    if (id === 'normal') setBeautyOn(false);
-                                    else if (id === 'softglow' || id === 'peach') setBeautyOn(true);
-                                }}
-                                onClose={() => setCreatePanel(null)}
-                            />
-                        )}
-                        {createPanel === 'beauty' && (
-                            <BeautyPanel
-                                beauty={beautyConfig}
-                                onChange={(next) => {
-                                    setBeautyConfig(next);
-                                    setBeautyOn(true);
-                                }}
+                                onSelect={setFilterId}
                                 onClose={() => setCreatePanel(null)}
                             />
                         )}
                         {createPanel === 'effects' &&
-                            (deepArEnabled ? (
+                            (isDeepArConfigured() ? (
                                 <DeepArEffectsPanel
                                     selectedId={deepArEffectId}
                                     onSelect={(id) => {
+                                        setDeepArFailed(false);
+                                        setTorchOn(false);
                                         setDeepArEffectId(id);
                                         if (id === 'none') setFaceEffect('none');
                                     }}
@@ -1602,6 +1817,20 @@ export const CreateVideo = () => {
                 <View style={[styles.bottomControls, { paddingBottom: bottomInset }]}>
                     <View style={styles.liveActionRow}>
                         <TouchableOpacity
+                            style={[styles.liveActionBtn, torchOn && styles.liveActionBtnActive]}
+                            onPress={toggleTorch}
+                        >
+                            <Ionicons name={torchOn ? 'flash' : 'flash-off'} size={20} color="#FFF" />
+                            <Text style={styles.liveActionText}>Flash</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                            style={[styles.liveActionBtn, timerDelay > 0 && styles.liveActionBtnActive]}
+                            onPress={cycleTimer}
+                        >
+                            <MaterialIcons name="timer" size={20} color="#FFF" />
+                            <Text style={styles.liveActionText}>{timerDelay > 0 ? timerLabel : 'Timer'}</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
                             style={[styles.liveActionBtn, createPanel === 'filters' && styles.liveActionBtnActive]}
                             onPress={() => toggleCreatePanel('filters')}
                         >
@@ -1609,39 +1838,24 @@ export const CreateVideo = () => {
                             <Text style={styles.liveActionText}>Filtros</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
-                            style={[styles.liveActionBtn, createPanel === 'effects' && styles.liveActionBtnActive]}
-                            onPress={() => {
-                                setDeepArFailed(false);
-                                setDeepArRemountKey((k) => k + 1);
-                                toggleCreatePanel('effects');
-                            }}
+                            style={[
+                                styles.liveActionBtn,
+                                (createPanel === 'effects' || deepArEffectId !== 'none') && styles.liveActionBtnActive,
+                            ]}
+                            onPress={() => toggleCreatePanel('effects')}
                         >
                             <MaterialIcons name="auto-awesome" size={20} color="#FFF" />
                             <Text style={styles.liveActionText}>Efeitos</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                            style={[styles.liveActionBtn, (beautyOn || createPanel === 'beauty') && styles.liveActionBtnActive]}
-                            onPress={() => {
-                                setBeautyOn(true);
-                                toggleCreatePanel('beauty');
-                            }}
-                        >
-                            <MaterialIcons name="auto-fix-high" size={20} color="#FFF" />
-                            <Text style={styles.liveActionText}>Beleza</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
                             style={[styles.liveActionBtn, selectedSound && styles.liveActionBtnActive]}
                             disabled={isRecording}
                             onPress={() => setShowSoundPicker(true)}
                         >
-                            <MaterialIcons name="library-music" size={20} color={selectedSound ? '#C0F93C' : '#FFF'} />
+                            <MaterialIcons name="library-music" size={20} color="#FFF" />
                             <Text style={styles.liveActionText} numberOfLines={1}>
-                                {selectedSound ? selectedSound.title : 'Sons'}
+                                Sons
                             </Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity style={styles.liveActionBtn} onPress={clearAllFilters}>
-                            <MaterialIcons name="block" size={20} color="#FF6B6B" />
-                            <Text style={[styles.liveActionText, { color: '#FF6B6B' }]}>Limpar</Text>
                         </TouchableOpacity>
                     </View>
 
@@ -1935,17 +2149,19 @@ export const CreateVideo = () => {
                         {mediaToPublish?.sound ? (
                             <View style={styles.publishSoundRow}>
                                 <MaterialIcons name="music-note" size={18} color="#C0F93C" />
-                                <Text style={styles.publishSoundText} numberOfLines={1}>
-                                    {mediaToPublish.sound.title} · {mediaToPublish.sound.artist}
+                                <Text style={styles.publishSoundText} numberOfLines={2}>
+                                    {mediaToPublish.sound.credit
+                                        ? mediaToPublish.sound.credit
+                                        : `${mediaToPublish.sound.title} · ${mediaToPublish.sound.artist}`}
                                 </Text>
                             </View>
                         ) : null}
                         {/* Título */}
                         <View style={styles.publishFormGroup}>
-                            <Text style={styles.publishLabel}>Título *</Text>
+                            <Text style={styles.publishLabel}>Título</Text>
                             <TextInput
                                 style={styles.publishInput}
-                                placeholder="Adicione um título chamativo..."
+                                placeholder="Opcional — pode publicar sem título"
                                 placeholderTextColor="rgba(255,255,255,0.5)"
                                 value={postTitle}
                                 onChangeText={setPostTitle}

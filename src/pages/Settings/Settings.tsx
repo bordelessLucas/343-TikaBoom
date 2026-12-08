@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, Switch, Alert, TextInput, Modal } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, Switch, TextInput, Modal } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialIcons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -8,6 +8,8 @@ import { auth, supabase } from '../../lib/supabase';
 import { authService } from '../../services/authService';
 import { realGiftService } from '../../services/realGiftService';
 import { adminService } from '../../services/adminService';
+import { useAppDialog } from '../../components/AppDialog/AppDialog';
+import { useToast } from '../../components/ActionToast/ActionToast';
 import { styles } from './Settings.styles';
 import { useSafePad } from '../../hooks/useSafePad';
 
@@ -34,12 +36,15 @@ const defaultPrefs: Prefs = {
 export const Settings = () => {
   const { navigate } = useNavigation();
   const safe = useSafePad();
+  const { dialog, showDialog } = useAppDialog();
+  const toast = useToast();
   const [prefs, setPrefs] = useState<Prefs>(defaultPrefs);
   const [isPrivate, setIsPrivate] = useState(false);
   const [passwordModal, setPasswordModal] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
 
   useEffect(() => {
@@ -72,30 +77,38 @@ export const Settings = () => {
   };
 
   const handleLogout = () => {
-    Alert.alert('Sair da Conta', 'Tem certeza que deseja sair?', [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Sair',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await authService.logout();
-            await AsyncStorage.multiRemove([
-              'currentChatId',
-              'currentChatOtherUser',
-              'savedEmail',
-              'savedPassword',
-              'rememberMe',
-              'viewingUserId',
-              'viewingPostId',
-            ]);
-            navigate('Login');
-          } catch (error: any) {
-            Alert.alert('Erro', error.message || 'Não foi possível fazer logout');
-          }
+    showDialog({
+      icon: 'logout',
+      title: 'Sair da Conta',
+      message: 'Tem certeza que deseja sair?',
+      buttons: [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Sair',
+          style: 'destructive',
+          onPress: () => {
+            setTimeout(async () => {
+              try {
+                await authService.logout();
+                await AsyncStorage.multiRemove([
+                  'currentChatId',
+                  'currentChatOtherUser',
+                  'savedEmail',
+                  'savedPassword',
+                  'rememberMe',
+                  'viewingUserId',
+                  'viewingPostId',
+                ]);
+                navigate('Login');
+                toast.show('Você saiu da conta', 'info');
+              } catch (error: any) {
+                toast.show(error?.message || 'Não foi possível sair', 'error');
+              }
+            }, 280);
+          },
         },
-      },
-    ]);
+      ],
+    });
   };
 
   const handleTogglePrivate = async (value: boolean) => {
@@ -104,19 +117,20 @@ export const Settings = () => {
     setIsPrivate(value);
     try {
       await authService.updateUserProfile(uid, { isPrivate: value });
+      toast.show(value ? 'Conta agora é privada' : 'Conta agora é pública', 'ok');
     } catch (e: any) {
       setIsPrivate(!value);
-      Alert.alert('Erro', e.message || 'Não foi possível atualizar a privacidade');
+      toast.show(e?.message || 'Não foi possível atualizar a privacidade', 'error');
     }
   };
 
   const handleChangePassword = async () => {
     if (newPassword.length < 6) {
-      Alert.alert('Senha', 'Use pelo menos 6 caracteres.');
+      toast.show('Use pelo menos 6 caracteres na senha', 'error');
       return;
     }
     if (newPassword !== confirmPassword) {
-      Alert.alert('Senha', 'As senhas não coincidem.');
+      toast.show('As senhas não coincidem', 'error');
       return;
     }
     try {
@@ -126,66 +140,77 @@ export const Settings = () => {
       setPasswordModal(false);
       setNewPassword('');
       setConfirmPassword('');
-      Alert.alert('Sucesso', 'Senha atualizada.');
+      toast.show('Senha atualizada', 'ok');
     } catch (e: any) {
-      Alert.alert('Erro', e.message || 'Não foi possível alterar a senha');
+      toast.show(e?.message || 'Não foi possível alterar a senha', 'error');
     } finally {
       setSavingPassword(false);
     }
   };
 
   const handleClearCache = () => {
-    Alert.alert('Limpar Cache', 'Isso remove mídias locais e dados temporários do app.', [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Limpar',
-        onPress: async () => {
-          await AsyncStorage.multiRemove([
-            '@tikaboom_captured_media',
-            '@tikaboom_posts',
-            'viewingPostId',
-            'openComments',
-            'shouldOpenComments',
-            '@tikaboom_active_live_room',
-            '@tikaboom_active_daily_room',
-          ]);
-          Alert.alert('Sucesso', 'Cache limpo.');
+    showDialog({
+      icon: 'storage',
+      title: 'Limpar Cache',
+      message: 'Isso remove mídias locais e dados temporários do app.',
+      buttons: [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Limpar',
+          onPress: () => {
+            setTimeout(async () => {
+              await AsyncStorage.multiRemove([
+                '@tikaboom_captured_media',
+                '@tikaboom_posts',
+                'viewingPostId',
+                'openComments',
+                'shouldOpenComments',
+                '@tikaboom_active_live_room',
+                '@tikaboom_active_daily_room',
+              ]);
+              toast.show('Cache limpo', 'ok');
+            }, 280);
+          },
         },
-      },
-    ]);
+      ],
+    });
+  };
+
+  const confirmDeleteAccount = async () => {
+    if (deletingAccount) return;
+    setDeletingAccount(true);
+    try {
+      await authService.deleteAccount();
+      await AsyncStorage.clear();
+      navigate('Login');
+      toast.show('Conta encerrada neste dispositivo', 'ok');
+    } catch (e: any) {
+      toast.show(e?.message || 'Não foi possível excluir a conta', 'error');
+    } finally {
+      setDeletingAccount(false);
+    }
   };
 
   const handleDeleteAccount = () => {
-    Alert.alert(
-      'Excluir Conta',
-      'Seu perfil será anonimizado e você sairá do app. Esta ação não pode ser desfeita facilmente.',
-      [
+    if (deletingAccount) return;
+    showDialog({
+      icon: 'delete-forever',
+      title: 'Excluir Conta',
+      message:
+        'Seu perfil será anonimizado e você sairá do app. Esta ação não pode ser desfeita facilmente.',
+      buttons: [
         { text: 'Cancelar', style: 'cancel' },
         {
-          text: 'Excluir',
+          text: deletingAccount ? 'Excluindo…' : 'Excluir',
           style: 'destructive',
-          onPress: async () => {
-            const uid = auth.currentUser?.uid;
-            if (!uid) return;
-            try {
-              await authService.updateUserProfile(uid, {
-                displayName: 'Conta removida',
-                username: `deleted_${uid.slice(0, 8)}`,
-                bio: '',
-                photoURL: '',
-                isPrivate: true,
-              });
-              await authService.logout();
-              await AsyncStorage.clear();
-              navigate('Login');
-              Alert.alert('Conta encerrada', 'Seu perfil foi desativado neste dispositivo.');
-            } catch (e: any) {
-              Alert.alert('Erro', e.message || 'Não foi possível excluir a conta');
-            }
+          onPress: () => {
+            setTimeout(() => {
+              void confirmDeleteAccount();
+            }, 280);
           },
         },
-      ]
-    );
+      ],
+    });
   };
 
   const openEditProfile = async () => {
@@ -387,13 +412,25 @@ export const Settings = () => {
             icon="info"
             title="Sobre o TikaBoom"
             onPress={() =>
-              Alert.alert('Sobre o TikaBoom', 'Versão 1.0.0\nPlataforma de vídeos curtos.')
+              showDialog({
+                icon: 'info',
+                title: 'Sobre o TikaBoom',
+                message: 'Versão 1.0.0\nPlataforma de vídeos curtos.',
+                buttons: [{ text: 'OK' }],
+              })
             }
           />
           <SettingItem
             icon="help"
             title="Ajuda e Suporte"
-            onPress={() => Alert.alert('Ajuda', 'suporte@tikaboom.com')}
+            onPress={() =>
+              showDialog({
+                icon: 'help-outline',
+                title: 'Ajuda e Suporte',
+                message: 'suporte@tikaboom.com',
+                buttons: [{ text: 'OK' }],
+              })
+            }
           />
         </SettingSection>
 
@@ -402,9 +439,15 @@ export const Settings = () => {
             <MaterialIcons name="logout" size={24} color="#FF6B6B" />
             <Text style={styles.logoutText}>Sair da Conta</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.deleteButton} onPress={handleDeleteAccount}>
+          <TouchableOpacity
+            style={[styles.deleteButton, deletingAccount && { opacity: 0.55 }]}
+            onPress={handleDeleteAccount}
+            disabled={deletingAccount}
+          >
             <MaterialIcons name="delete-forever" size={24} color="#FF6B6B" />
-            <Text style={styles.deleteText}>Excluir Conta</Text>
+            <Text style={styles.deleteText}>
+              {deletingAccount ? 'Excluindo…' : 'Excluir Conta'}
+            </Text>
           </TouchableOpacity>
         </SettingSection>
 
@@ -462,6 +505,8 @@ export const Settings = () => {
           </View>
         </View>
       </Modal>
+
+      {dialog}
     </LinearGradient>
   );
 };

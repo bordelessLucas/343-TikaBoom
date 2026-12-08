@@ -37,6 +37,19 @@ export type RealGiftRecipient = {
 };
 
 const RECIPIENT_KEY = '@tikaboom_real_gift_recipient';
+const PENDING_LIVE_FX_KEY = '@tikaboom_real_gift_live_fx';
+
+export type PendingLiveGiftEffect = {
+  id: string;
+  name: string;
+  imageUri?: string;
+  videoUri?: string;
+  emoji?: string;
+  swatch?: string;
+  senderName?: string;
+  targetName?: string;
+  isRealGift: true;
+};
 
 export const STATUS_LABEL: Record<RealGiftStatus, string> = {
   pending_payment: 'Aguardando pagamento',
@@ -72,22 +85,54 @@ function requireUser() {
 
 export const realGiftService = {
   /** Prepara a galeria: destinatário pré-selecionado (opcional) e tela de retorno */
-  async setEntry(entry: { recipient?: RealGiftRecipient | null; backTo?: string }): Promise<void> {
+  async setEntry(entry: {
+    recipient?: RealGiftRecipient | null;
+    backTo?: string;
+    preferredItemId?: string | null;
+  }): Promise<void> {
     await AsyncStorage.setItem(
       RECIPIENT_KEY,
-      JSON.stringify({ recipient: entry.recipient ?? null, backTo: entry.backTo ?? 'Settings' })
+      JSON.stringify({
+        recipient: entry.recipient ?? null,
+        backTo: entry.backTo ?? 'Settings',
+        preferredItemId: entry.preferredItemId ?? null,
+      })
     );
   },
 
-  async consumeEntry(): Promise<{ recipient: RealGiftRecipient | null; backTo: string }> {
+  async consumeEntry(): Promise<{
+    recipient: RealGiftRecipient | null;
+    backTo: string;
+    preferredItemId: string | null;
+  }> {
     const raw = await AsyncStorage.getItem(RECIPIENT_KEY);
     await AsyncStorage.removeItem(RECIPIENT_KEY);
-    if (!raw) return { recipient: null, backTo: 'Settings' };
+    if (!raw) return { recipient: null, backTo: 'Settings', preferredItemId: null };
     try {
       const parsed = JSON.parse(raw);
-      return { recipient: parsed.recipient ?? null, backTo: parsed.backTo || 'Settings' };
+      return {
+        recipient: parsed.recipient ?? null,
+        backTo: parsed.backTo || 'Settings',
+        preferredItemId: parsed.preferredItemId ?? null,
+      };
     } catch {
-      return { recipient: null, backTo: 'Settings' };
+      return { recipient: null, backTo: 'Settings', preferredItemId: null };
+    }
+  },
+
+  /** Guarda o efeito para tocar ao voltar para a live */
+  async queueLiveEffect(effect: PendingLiveGiftEffect): Promise<void> {
+    await AsyncStorage.setItem(PENDING_LIVE_FX_KEY, JSON.stringify(effect));
+  },
+
+  async consumeLiveEffect(): Promise<PendingLiveGiftEffect | null> {
+    const raw = await AsyncStorage.getItem(PENDING_LIVE_FX_KEY);
+    await AsyncStorage.removeItem(PENDING_LIVE_FX_KEY);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as PendingLiveGiftEffect;
+    } catch {
+      return null;
     }
   },
 

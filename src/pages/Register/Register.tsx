@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, Image, Alert } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, Image } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useNavigation } from "../../routes/NavigationContext";
 import { authService } from '../../services/authService';
 import { KeyboardAvoid } from '../../components/KeyboardAvoid/KeyboardAvoid';
+import { useToast } from '../../components/ActionToast/ActionToast';
 import { styles } from './Register.styles';
 const logo = require('../../../assets/tikafundo.png');
 
@@ -18,6 +19,7 @@ export const Register = () => {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
     const { navigate  } = useNavigation();
+    const toast = useToast();
 
     const handleRegister = async () => {
         setError("");
@@ -74,12 +76,9 @@ export const Register = () => {
                 formData.nickname,
                 formData.name
             );
-            
-            Alert.alert(
-                'Sucesso!',
-                'Conta criada com sucesso! Faça login para continuar.',
-                [{ text: 'OK', onPress: () => navigate("Login") }]
-            );
+
+            toast.show('Conta criada! Faça login para continuar.', 'ok');
+            navigate('Login');
         } catch (error: any) {
             console.error('Erro no registro:', error);
             // Mensagens de erro mais amigáveis

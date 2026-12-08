@@ -141,29 +141,32 @@ export const Profile = () => {
                 return;
             }
 
-            console.log('💬 Iniciando criação/obtenção de chat...');
-            
-            // Criar ou obter chat
-            const chatId = await messagesService.getOrCreateChat(currentUser.uid, profileData.uid);
-            
-            console.log('✅ Chat ID obtido:', chatId);
-            
-            // Salvar informações do chat
-            await AsyncStorage.setItem('currentChatId', chatId);
-            await AsyncStorage.setItem('currentChatOtherUser', JSON.stringify({
-                uid: profileData.uid,
-                username: profileData.username,
-                photoURL: profileData.photoURL,
-            }));
+            // Garante perfil do remetente no banco (FK de chat_participants)
+            await authService.ensureUserProfile(
+                currentUser.uid,
+                currentUser.email || '',
+                currentUser.displayName
+            );
 
-            console.log('✅ Navegando para Chat...');
+            const chatId = await messagesService.getOrCreateChat(currentUser.uid, profileData.uid);
+
+            await AsyncStorage.multiSet([
+                ['currentChatId', chatId],
+                [
+                    'currentChatOtherUser',
+                    JSON.stringify({
+                        uid: profileData.uid,
+                        username: profileData.username || 'usuario',
+                        photoURL: profileData.photoURL,
+                    }),
+                ],
+                ['chatReturnScreen', 'Profile'],
+            ]);
+
             navigate('Chat');
         } catch (error: any) {
             console.error('❌ Erro ao abrir chat:', error);
-            const errorMessage = error.message || 'Não foi possível abrir o chat';
-            
-            // Mensagem mais descritiva para erros de permissão
-            Alert.alert('Erro', errorMessage);
+            Alert.alert('Erro', error.message || 'Não foi possível abrir o chat');
         }
     };
 

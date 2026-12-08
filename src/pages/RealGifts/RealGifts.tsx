@@ -85,11 +85,13 @@ export const RealGifts = () => {
   const [loadingOrders, setLoadingOrders] = useState(false);
 
   const [backTo, setBackTo] = useState<ScreenName>('Settings');
+  const [preferredItemId, setPreferredItemId] = useState<string | null>(null);
 
   useEffect(() => {
     realGiftService.consumeEntry().then((entry) => {
       if (entry.recipient) setRecipient(entry.recipient);
       setBackTo(entry.backTo as ScreenName);
+      if (entry.preferredItemId) setPreferredItemId(entry.preferredItemId);
     });
   }, []);
 
@@ -142,12 +144,21 @@ export const RealGifts = () => {
     setSearch('');
   };
 
-  // Catálogo vem do servidor e atualiza sozinho quando o admin altera
+  // Catálogo vem do servidor e atualiza sozinha quando o admin altera
   const { items: catalogItems } = useRealGiftCatalog();
   const items = useMemo(
     () => (category === 'all' ? catalogItems : catalogItems.filter((i) => i.category === category)),
     [category, catalogItems]
   );
+
+  useEffect(() => {
+    if (!preferredItemId || catalogItems.length === 0) return;
+    const pref = catalogItems.find((i) => i.id === preferredItemId);
+    if (pref) {
+      setSelectedItem(pref);
+      setPreferredItemId(null);
+    }
+  }, [preferredItemId, catalogItems]);
 
   const sizeKind = selectedItem ? getRealGiftCategory(selectedItem.category).sizeKind : 'none';
   const sizeOptions =
@@ -173,11 +184,30 @@ export const RealGifts = () => {
     }
     setSending(true);
     try {
-      await realGiftService.send({ item: selectedItem, recipient, size, message });
-      const itemName = selectedItem.name;
+      const sentItem = selectedItem;
+      await realGiftService.send({ item: sentItem, recipient, size, message });
+      const itemName = sentItem.name;
       const to = recipient.name;
       setSelectedItem(null);
       loadOrders();
+
+      const fromLive = backTo === 'LiveWatch' || backTo === 'Live' || backTo === 'CreateVideo';
+      if (fromLive) {
+        await realGiftService.queueLiveEffect({
+          id: `real_${sentItem.id}_${Date.now()}`,
+          name: sentItem.name,
+          imageUri: sentItem.imageUrl || undefined,
+          videoUri: sentItem.videoUrl || undefined,
+          emoji: sentItem.emoji,
+          swatch: sentItem.swatch,
+          senderName: auth.currentUser?.displayName || 'Você',
+          targetName: to,
+          isRealGift: true,
+        });
+        setTimeout(() => navigate(backTo), 280);
+        return;
+      }
+
       // espera o sheet fechar antes de abrir o dialog do app (evita modal sobre modal)
       setTimeout(
         () =>

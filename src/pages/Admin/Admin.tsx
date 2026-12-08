@@ -10,6 +10,7 @@ import { LiveGiftsAdmin } from './LiveGiftsAdmin';
 import { SoundsAdmin } from './SoundsAdmin';
 import { WithdrawalsAdmin } from './WithdrawalsAdmin';
 import type { Notify } from './adminUi';
+import { useToast } from '../../components/ActionToast/ActionToast';
 import { LIME, styles } from './Admin.styles';
 
 type Tab = 'real' | 'live' | 'sounds' | 'withdrawals';
@@ -27,18 +28,14 @@ export const Admin = () => {
 
   const [allowed, setAllowed] = useState<boolean | null>(null);
   const [tab, setTab] = useState<Tab>('real');
-  const [toast, setToast] = useState<{ message: string; kind: 'ok' | 'error' } | null>(null);
+  const toast = useToast();
 
   // Transição entre abas: o conteúdo desliza no sentido da navegação (o cabeçalho e as abas ficam parados)
   const slide = useRef(new Animated.Value(1)).current;
   const dir = useRef(1);
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     adminService.isAdmin(true).then(setAllowed);
-    return () => {
-      if (toastTimer.current) clearTimeout(toastTimer.current);
-    };
   }, []);
 
   const changeTab = (next: Tab) => {
@@ -55,10 +52,8 @@ export const Admin = () => {
   };
 
   const notify = useCallback<Notify>((message, kind = 'ok') => {
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    setToast({ message, kind });
-    toastTimer.current = setTimeout(() => setToast(null), 3400);
-  }, []);
+    toast.show(message, kind === 'error' ? 'error' : 'ok');
+  }, [toast]);
 
   const header = (
     <View style={[styles.header, { paddingTop: safe.paddingTop }]}>
@@ -143,20 +138,6 @@ export const Admin = () => {
         {tab === 'withdrawals' && <WithdrawalsAdmin notify={notify} />}
       </Animated.View>
 
-      {toast && (
-        <View
-          style={[styles.toast, toast.kind === 'error' && styles.toastError]}
-          pointerEvents="none"
-          accessibilityLiveRegion="polite"
-        >
-          <MaterialIcons
-            name={toast.kind === 'error' ? 'error-outline' : 'check-circle'}
-            size={22}
-            color={toast.kind === 'error' ? '#FF8A8A' : LIME}
-          />
-          <Text style={styles.toastText}>{toast.message}</Text>
-        </View>
-      )}
     </LinearGradient>
   );
 };

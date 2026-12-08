@@ -1,11 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  FlatList,
   KeyboardAvoidingView,
   Modal,
   Platform,
   ScrollView,
+  SectionList,
   StyleSheet,
   Text,
   TextInput,
@@ -22,12 +22,14 @@ import {
 } from '../../lib/soundCatalog';
 import { loadFavoriteSounds, saveFavoriteSounds, soundPreview } from '../../services/soundService';
 import { soundCatalogService, type CatalogSound } from '../../services/catalogService';
+import { isSoundFreelyId, soundFreelyService } from '../../services/soundFreelyService';
 import { SoundUploadForm } from '../SoundUploadForm/SoundUploadForm';
 import { auth } from '../../lib/supabase';
 
 const ACCENT = '#C0F93C';
 
 type TabKey = 'all' | 'favorites' | SoundCategory;
+type PickerTrack = SoundTrack & Partial<CatalogSound>;
 
 interface Props {
   visible: boolean;
@@ -48,20 +50,71 @@ export function SoundPicker({ visible, selectedId, onClose, onSelect, onClear }:
   const [mode, setMode] = useState<'list' | 'upload'>('list');
   const [notice, setNotice] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [sfPopular, setSfPopular] = useState<SoundTrack[]>([]);
+  const [sfSearch, setSfSearch] = useState<SoundTrack[]>([]);
+  const [sfLoading, setSfLoading] = useState(false);
+  const [sfError, setSfError] = useState('');
   const myUid = auth.currentUser?.uid;
+  const searchGen = useRef(0);
 
   useEffect(() => soundPreview.subscribe(setPreview), []);
 
   useEffect(() => {
     if (visible) {
       loadFavoriteSounds().then(setFavorites);
+      setSfError('');
+      setSfLoading(true);
+      soundFreelyService
+        .listPopular(20)
+        .then((tracks) => {
+          setSfPopular(tracks);
+          setSfError('');
+        })
+        .catch((e: Error) => {
+          setSfPopular([]);
+          setSfError(e?.message || 'SoundFreely indisponível');
+        })
+        .finally(() => setSfLoading(false));
     } else {
       soundPreview.stop();
       setMode('list');
       setConfirmDeleteId(null);
       setNotice('');
+      setQuery('');
+      setSfSearch([]);
+      setSfError('');
     }
   }, [visible]);
+
+  // Busca SoundFreely com debounce
+  useEffect(() => {
+    if (!visible) return;
+    const q = query.trim();
+    if (!q) {
+      setSfSearch([]);
+      return;
+    }
+    const gen = ++searchGen.current;
+    setSfLoading(true);
+    const t = setTimeout(() => {
+      soundFreelyService
+        .search(q, 20)
+        .then((tracks) => {
+          if (gen !== searchGen.current) return;
+          setSfSearch(tracks);
+          setSfError('');
+        })
+        .catch((e: Error) => {
+          if (gen !== searchGen.current) return;
+          setSfSearch([]);
+          setSfError(e?.message || 'Busca SoundFreely falhou');
+        })
+        .finally(() => {
+          if (gen === searchGen.current) setSfLoading(false);
+        });
+    }, 350);
+    return () => clearTimeout(t);
+  }, [query, visible]);
 
   useEffect(() => {
     if (!notice) return;
@@ -101,7 +154,7 @@ export function SoundPicker({ visible, selectedId, onClose, onSelect, onClear }:
     });
   }, []);
 
-  const data = useMemo(() => {
+  const localData = useMemo(() => {
     const q = query.trim().toLowerCase();
     return catalog.filter((s) => {
       if (tab === 'favorites' && !favorites.includes(s.id)) return false;
@@ -110,6 +163,28 @@ export function SoundPicker({ visible, selectedId, onClose, onSelect, onClear }:
       return s.title.toLowerCase().includes(q) || s.artist.toLowerCase().includes(q);
     });
   }, [catalog, query, tab, favorites]);
+
+  const sfPool = query.trim() ? sfSearch : sfPopular;
+
+  const sfData = useMemo(() => {
+    if (tab !== 'all' && tab !== 'favorites') return [] as SoundTrack[];
+    if (tab === 'favorites') return sfPool.filter((s) => favorites.includes(s.id));
+    return sfPool;
+  }, [tab, sfPool, favorites]);
+
+  const sections = useMemo(() => {
+    const local = localData.filter((s) => !sfData.some((sf) => sf.id === s.id));
+    if (tab !== 'all' && tab !== 'favorites') {
+      return local.length
+        ? [{ key: 'local', title: 'Biblioteca', data: local as PickerTrack[] }]
+        : [];
+    }
+    const out: { key: string; title: string; data: PickerTrack[] }[] = [
+      { key: 'soundfreely', title: 'SoundFreely', data: sfData as PickerTrack[] },
+    ];
+    if (local.length) out.push({ key: 'local', title: 'Biblioteca', data: local as PickerTrack[] });
+    return out;
+  }, [tab, sfData, localData]);
 
   const handleUse = (track: SoundTrack) => {
     soundPreview.stop();
@@ -121,7 +196,8 @@ export function SoundPicker({ visible, selectedId, onClose, onSelect, onClear }:
     onClose();
   };
 
-  const renderItem = ({ item }: { item: CatalogSound }) => {
+  const renderItem = ({ item }: { item: PickerTrack }) => {
+    const isSf = item.source === 'soundfreely' || isSoundFreelyId(item.id);
     const isMine = !!myUid && item.createdBy === myUid;
     const isConfirming = confirmDeleteId === item.id;
     const isPlaying = preview.playingId === item.id;
@@ -161,11 +237,22 @@ export function SoundPicker({ visible, selectedId, onClose, onSelect, onClear }:
             {[
               item.artist,
               item.duration > 0 ? formatSoundDuration(item.duration) : '',
-              isMine ? 'Enviada por você' : item.storagePath?.startsWith('users/') && item.uploaderName ? `Enviada por ${item.uploaderName}` : '',
+              isSf
+                ? 'Atribuição obrigatória'
+                : isMine
+                  ? 'Enviada por você'
+                  : item.storagePath?.startsWith('users/') && item.uploaderName
+                    ? `Enviada por ${item.uploaderName}`
+                    : '',
             ]
               .filter(Boolean)
               .join(' · ')}
           </Text>
+          {isSf && item.credit ? (
+            <Text style={styles.credit} numberOfLines={1}>
+              {item.credit}
+            </Text>
+          ) : null}
         </TouchableOpacity>
 
         {isConfirming ? (
@@ -173,13 +260,17 @@ export function SoundPicker({ visible, selectedId, onClose, onSelect, onClear }:
             <TouchableOpacity style={styles.cancelMini} onPress={() => setConfirmDeleteId(null)}>
               <Text style={styles.cancelMiniText}>Não</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.deleteBtn} onPress={() => handleDelete(item)} activeOpacity={0.85}>
+            <TouchableOpacity
+              style={styles.deleteBtn}
+              onPress={() => handleDelete(item as CatalogSound)}
+              activeOpacity={0.85}
+            >
               <Text style={styles.useText}>Excluir</Text>
             </TouchableOpacity>
           </>
         ) : (
           <>
-            {isMine && (
+            {isMine && !isSf && (
               <TouchableOpacity
                 style={styles.iconBtn}
                 onPress={() => setConfirmDeleteId(item.id)}
@@ -314,13 +405,33 @@ export function SoundPicker({ visible, selectedId, onClose, onSelect, onClear }:
             </TouchableOpacity>
           ) : null}
 
-          <FlatList
-            data={data}
+          <SectionList
+            sections={sections}
             keyExtractor={(s) => s.id}
             renderItem={renderItem}
             style={styles.listView}
             contentContainerStyle={styles.list}
             keyboardShouldPersistTaps="handled"
+            stickySectionHeadersEnabled={false}
+            renderSectionHeader={({ section }) => (
+              <View style={styles.sfHeader}>
+                <View style={styles.sfHeaderRow}>
+                  <Text style={styles.sfHeaderTitle}>{section.title}</Text>
+                  {section.key === 'soundfreely' && sfLoading ? (
+                    <ActivityIndicator size="small" color={ACCENT} />
+                  ) : null}
+                </View>
+                {section.key === 'soundfreely' && !!sfError ? (
+                  <Text style={styles.sfError}>{sfError}</Text>
+                ) : null}
+                {section.key === 'soundfreely' &&
+                !sfError &&
+                !sfLoading &&
+                section.data.length === 0 ? (
+                  <Text style={styles.sfHint}>Nenhuma faixa SoundFreely no momento</Text>
+                ) : null}
+              </View>
+            )}
             ListEmptyComponent={
               <View style={styles.empty}>
                 <MaterialIcons name="library-music" size={40} color="rgba(255,255,255,0.35)" />
@@ -478,6 +589,12 @@ const styles = StyleSheet.create({
   info: { flex: 1 },
   title: { color: '#fff', fontSize: 15, fontWeight: '700' },
   meta: { color: 'rgba(255,255,255,0.6)', fontSize: 12, marginTop: 3 },
+  credit: { color: 'rgba(192,249,60,0.75)', fontSize: 11, marginTop: 2 },
+  sfHeader: { marginBottom: 8, paddingHorizontal: 4 },
+  sfHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  sfHeaderTitle: { color: ACCENT, fontSize: 13, fontWeight: '800', letterSpacing: 0.3 },
+  sfError: { color: '#ff8a80', fontSize: 12, marginTop: 4 },
+  sfHint: { color: 'rgba(255,255,255,0.45)', fontSize: 12, marginTop: 4 },
   iconBtn: { padding: 4 },
   useBtn: {
     paddingHorizontal: 16,

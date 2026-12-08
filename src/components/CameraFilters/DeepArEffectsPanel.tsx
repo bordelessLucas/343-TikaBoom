@@ -12,7 +12,7 @@ export function DeepArEffectsPanel({ selectedId, onSelect, onClose }: Props) {
   return (
     <View style={styles.wrap}>
       <View style={styles.topRow}>
-        <Text style={styles.title}>Efeitos DeepAR (grátis)</Text>
+        <Text style={styles.title}>Efeitos · DeepAR</Text>
         {onClose && (
           <TouchableOpacity
             onPress={(e) => {

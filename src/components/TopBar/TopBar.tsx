@@ -6,11 +6,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '../../routes/NavigationContext';
 import { styles } from './TopBar.styles';
 
-type TabType = 'forYou' | 'lives';
+export type TopBarTab = 'forYou' | 'lives' | 'cameras';
 
 interface TopBarProps {
-    activeTab: TabType;
-    onTabChange: (tab: TabType) => void;
+    activeTab: TopBarTab;
+    onTabChange: (tab: TopBarTab) => void;
     liveMode?: 'lives' | 'battle';
     onLiveModeChange?: (mode: 'lives' | 'battle') => void;
 }
@@ -19,11 +19,13 @@ export const TopBar = ({ activeTab, onTabChange, liveMode, onLiveModeChange }: T
     const { navigate, currentScreen } = useNavigation();
     const insets = useSafeAreaInsets();
 
-    const handleTabPress = (tab: TabType) => {
+    const handleTabPress = (tab: TopBarTab) => {
         if (tab === 'forYou' && currentScreen !== 'Home') {
             navigate('Home');
         } else if (tab === 'lives' && currentScreen !== 'Live') {
-            navigate('Live' as any);
+            navigate('Live');
+        } else if (tab === 'cameras' && currentScreen !== 'Cameras') {
+            navigate('Cameras');
         }
         onTabChange(tab);
     };
@@ -58,8 +60,18 @@ export const TopBar = ({ activeTab, onTabChange, liveMode, onLiveModeChange }: T
                 </TouchableOpacity>
 
                 <TouchableOpacity
+                    style={styles.tab}
+                    onPress={() => handleTabPress('cameras')}
+                >
+                    <Text style={[styles.tabText, activeTab === 'cameras' && styles.tabTextActive]}>
+                        Câmeras
+                    </Text>
+                    {activeTab === 'cameras' && <View style={styles.tabUnderline} />}
+                </TouchableOpacity>
+
+                <TouchableOpacity
                     style={styles.searchButton}
-                    onPress={() => navigate('Search' as any)}
+                    onPress={() => navigate('Search')}
                 >
                     <MaterialIcons name="search" size={22} color="#FFFFFF" />
                 </TouchableOpacity>

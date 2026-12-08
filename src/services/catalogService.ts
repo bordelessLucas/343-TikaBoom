@@ -12,6 +12,7 @@ export type CatalogRealGift = RealGiftItem & {
   active: boolean;
   sortOrder: number;
   imagePath?: string | null;
+  videoPath?: string | null;
 };
 
 export type CatalogSound = SoundTrack & {
@@ -44,6 +45,8 @@ const mapGift = (r: any): CatalogRealGift => ({
   swatch: r.swatch || '#2B2D42',
   imageUrl: r.image_url ?? null,
   imagePath: r.image_path ?? null,
+  videoUrl: r.video_url ?? null,
+  videoPath: r.video_path ?? null,
   active: r.active !== false,
   sortOrder: r.sort_order ?? 0,
 });
@@ -155,6 +158,11 @@ export type RealGiftInput = {
   removeImage?: boolean;
   /** Foto atual (para apagar o arquivo antigo ao trocar) */
   currentImagePath?: string | null;
+  /** Novo vídeo de efeito (uri local) */
+  newVideoUri?: string;
+  /** Remover vídeo atual (efeito volta para ícone animado) */
+  removeVideo?: boolean;
+  currentVideoPath?: string | null;
 };
 
 export const realGiftCatalogService = {
@@ -183,25 +191,46 @@ export const realGiftCatalogService = {
 
     const id = input.id || `${slug(name)}_${Date.now().toString(36)}`;
 
-    // Foto: envia a nova antes de gravar, para nunca ficar com URL quebrada
-    let uploadedPath: string | null = null;
+    // Foto / vídeo: envia antes de gravar, para nunca ficar com URL quebrada
+    let uploadedImagePath: string | null = null;
+    let uploadedVideoPath: string | null = null;
     if (input.newImageUri) {
       const ext = fileExt(input.newImageUri, 'jpg');
-      uploadedPath = `gifts/real/${id}_${Date.now().toString(36)}.${ext}`;
+      uploadedImagePath = `gifts/real/${id}_${Date.now().toString(36)}.${ext}`;
       try {
         row.image_url = await uploadLocalFile({
           bucket: 'catalog',
-          path: uploadedPath,
+          path: uploadedImagePath,
           uri: input.newImageUri,
           contentType: imageMime(ext),
         });
-        row.image_path = uploadedPath;
+        row.image_path = uploadedImagePath;
       } catch (e) {
         throw friendly(e, 'Não foi possível enviar a foto.');
       }
     } else if (input.removeImage) {
       row.image_url = null;
       row.image_path = null;
+    }
+
+    if (input.newVideoUri) {
+      const ext = fileExt(input.newVideoUri, 'mp4');
+      uploadedVideoPath = `gifts/real/${id}_fx_${Date.now().toString(36)}.${ext}`;
+      try {
+        row.video_url = await uploadLocalFile({
+          bucket: 'catalog',
+          path: uploadedVideoPath,
+          uri: input.newVideoUri,
+          contentType: videoMime(ext),
+        });
+        row.video_path = uploadedVideoPath;
+      } catch (e) {
+        await removeFromBucket('catalog', [uploadedImagePath]);
+        throw friendly(e, 'Não foi possível enviar o vídeo do efeito.');
+      }
+    } else if (input.removeVideo) {
+      row.video_url = null;
+      row.video_path = null;
     }
 
     try {
@@ -221,13 +250,14 @@ export const realGiftCatalogService = {
         if (error) throw error;
       }
     } catch (e) {
-      await removeFromBucket('catalog', [uploadedPath]);
+      await removeFromBucket('catalog', [uploadedImagePath, uploadedVideoPath]);
       throw friendly(e, 'Não foi possível salvar.');
     }
 
-    if (uploadedPath || input.removeImage) {
-      await removeFromBucket('catalog', [input.currentImagePath]);
-    }
+    const stale: (string | null | undefined)[] = [];
+    if (uploadedImagePath || input.removeImage) stale.push(input.currentImagePath);
+    if (uploadedVideoPath || input.removeVideo) stale.push(input.currentVideoPath);
+    await removeFromBucket('catalog', stale);
   },
 
   async setActive(id: string, active: boolean): Promise<void> {
@@ -235,10 +265,10 @@ export const realGiftCatalogService = {
     if (error) throw friendly(error, 'Não foi possível alterar.');
   },
 
-  async remove(item: Pick<CatalogRealGift, 'id' | 'imagePath'>): Promise<void> {
+  async remove(item: Pick<CatalogRealGift, 'id' | 'imagePath' | 'videoPath'>): Promise<void> {
     const { error } = await supabase.from('real_gift_catalog').delete().eq('id', item.id);
     if (error) throw friendly(error, 'Não foi possível excluir.');
-    await removeFromBucket('catalog', [item.imagePath]);
+    await removeFromBucket('catalog', [item.imagePath, item.videoPath]);
   },
 };
 

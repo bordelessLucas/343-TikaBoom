@@ -17,8 +17,9 @@ export const styles = StyleSheet.create({
     },
     headerTitle: {
         color: '#FFFFFF',
-        fontSize: 20,
-        fontWeight: 'bold',
+        fontSize: 22,
+        fontWeight: '800',
+        letterSpacing: -0.4,
     },
     headerRight: {
         flexDirection: 'row',

@@ -5,7 +5,6 @@ import {
   ScrollView,
   TextInput,
   TouchableOpacity,
-  Alert,
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
@@ -22,6 +21,8 @@ import {
   type GiftProfileInput,
 } from '../../services/giftProfileService';
 import type { ClothingSize } from '../../types/models';
+import { useAppDialog } from '../../components/AppDialog/AppDialog';
+import { useToast } from '../../components/ActionToast/ActionToast';
 import { styles } from './GiftProfile.styles';
 
 const emptyForm: GiftProfileInput = {
@@ -70,6 +71,8 @@ function parseOptionalNumber(value: string): number | null {
 export const GiftProfile = () => {
   const { navigate } = useNavigation();
   const safe = useSafePad();
+  const { dialog, showDialog } = useAppDialog();
+  const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(true);
@@ -116,7 +119,7 @@ export const GiftProfile = () => {
         setForm(emptyForm);
       }
     } catch (e: any) {
-      Alert.alert('Erro', e.message || 'Não foi possível carregar seus dados.');
+      toast.show(e.message || 'Não foi possível carregar seus dados', 'error');
     } finally {
       setLoading(false);
     }
@@ -133,7 +136,7 @@ export const GiftProfile = () => {
       setCepLoading(true);
       const addr = await fetchAddressByCep(digits);
       if (!addr) {
-        Alert.alert('CEP', 'CEP não encontrado.');
+        toast.show('CEP não encontrado', 'error');
         return;
       }
       setForm((prev) => ({
@@ -143,8 +146,9 @@ export const GiftProfile = () => {
         city: addr.city || prev.city,
         state: addr.state || prev.state,
       }));
+      toast.show('Endereço preenchido pelo CEP', 'ok');
     } catch (e: any) {
-      Alert.alert('CEP', e.message || 'Falha ao buscar CEP.');
+      toast.show(e.message || 'Falha ao buscar CEP', 'error');
     } finally {
       setCepLoading(false);
     }
@@ -156,10 +160,10 @@ export const GiftProfile = () => {
       await giftProfileService.save(form);
       setHasProfile(true);
       setEditing(false);
-      Alert.alert('Salvo', 'Dados de Presente Real atualizados.');
+      toast.show('Dados de Presente Real salvos', 'ok');
       await load();
     } catch (e: any) {
-      Alert.alert('Erro', e.message || 'Não foi possível salvar.');
+      toast.show(e.message || 'Não foi possível salvar', 'error');
     } finally {
       setSaving(false);
     }
@@ -167,56 +171,63 @@ export const GiftProfile = () => {
 
   const handleToggleReceiving = () => {
     if (!hasProfile) {
-      Alert.alert('Atenção', 'Salve seus dados antes de ativar/desativar o recebimento.');
+      toast.show('Salve seus dados antes de ativar o recebimento', 'info');
       return;
     }
     const next = !form.receivingEnabled;
-    Alert.alert(
-      next ? 'Ativar Presentes Reais' : 'Desativar Presentes Reais',
-      next
+    showDialog({
+      icon: next ? 'redeem' : 'block',
+      title: next ? 'Ativar Presentes Reais' : 'Desativar Presentes Reais',
+      message: next
         ? 'Usuários poderão enviar Presentes Reais para você nas lives.'
         : 'Seus dados ficam salvos, mas ninguém poderá enviar Presentes Reais até reativar.',
-      [
+      buttons: [
         { text: 'Cancelar', style: 'cancel' },
         {
           text: next ? 'Ativar' : 'Desativar',
           style: next ? 'default' : 'destructive',
-          onPress: async () => {
-            try {
-              await giftProfileService.setReceivingEnabled(next);
-              setField('receivingEnabled', next);
-            } catch (e: any) {
-              Alert.alert('Erro', e.message || 'Não foi possível atualizar.');
-            }
+          onPress: () => {
+            setTimeout(async () => {
+              try {
+                await giftProfileService.setReceivingEnabled(next);
+                setField('receivingEnabled', next);
+                toast.show(next ? 'Recebimento ativado' : 'Recebimento desativado', 'ok');
+              } catch (e: any) {
+                toast.show(e.message || 'Não foi possível atualizar', 'error');
+              }
+            }, 280);
           },
         },
-      ]
-    );
+      ],
+    });
   };
 
   const handleDelete = () => {
-    Alert.alert(
-      'Apagar todos os dados',
-      'Isso remove endereço, telefone e medidas. Não dá para desfazer.',
-      [
+    showDialog({
+      icon: 'delete-forever',
+      title: 'Apagar todos os dados',
+      message: 'Isso remove endereço, telefone e medidas. Não dá para desfazer.',
+      buttons: [
         { text: 'Cancelar', style: 'cancel' },
         {
           text: 'Apagar',
           style: 'destructive',
-          onPress: async () => {
-            try {
-              await giftProfileService.deleteMine();
-              setHasProfile(false);
-              setEditing(true);
-              setForm(emptyForm);
-              Alert.alert('Pronto', 'Todos os dados foram apagados.');
-            } catch (e: any) {
-              Alert.alert('Erro', e.message || 'Não foi possível apagar.');
-            }
+          onPress: () => {
+            setTimeout(async () => {
+              try {
+                await giftProfileService.deleteMine();
+                setHasProfile(false);
+                setEditing(true);
+                setForm(emptyForm);
+                toast.show('Dados de Presente Real apagados', 'ok');
+              } catch (e: any) {
+                toast.show(e.message || 'Não foi possível apagar', 'error');
+              }
+            }, 280);
           },
         },
-      ]
-    );
+      ],
+    });
   };
 
   const locked = hasProfile && !editing;
@@ -605,6 +616,7 @@ export const GiftProfile = () => {
           )}
         </ScrollView>
       </KeyboardAvoidingView>
+      {dialog}
     </LinearGradient>
   );
 };

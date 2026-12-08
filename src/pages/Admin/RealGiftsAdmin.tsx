@@ -19,7 +19,9 @@ import {
   PhotoPicker,
   Sheet,
   StatusBadge,
+  VideoPicker,
   pickImageAsset,
+  pickVideoAsset,
   type Notify,
 } from './adminUi';
 import { styles } from './Admin.styles';
@@ -46,6 +48,11 @@ type Form = {
   /** nova foto escolhida agora (local) */
   newImageUri: string | null;
   removeImage: boolean;
+  videoUrl: string | null;
+  videoPath: string | null;
+  newVideoUri: string | null;
+  removeVideo: boolean;
+  videoInfo: string;
 };
 
 const emptyForm: Form = {
@@ -58,6 +65,11 @@ const emptyForm: Form = {
   imagePath: null,
   newImageUri: null,
   removeImage: false,
+  videoUrl: null,
+  videoPath: null,
+  newVideoUri: null,
+  removeVideo: false,
+  videoInfo: '',
 };
 
 export function RealGiftsAdmin({ notify }: { notify: Notify }) {
@@ -87,12 +99,18 @@ export function RealGiftsAdmin({ notify }: { notify: Notify }) {
             imagePath: g.imagePath ?? null,
             newImageUri: null,
             removeImage: false,
+            videoUrl: g.videoUrl ?? null,
+            videoPath: g.videoPath ?? null,
+            newVideoUri: null,
+            removeVideo: false,
+            videoInfo: '',
           }
         : emptyForm
     );
   };
 
   const shownPhoto = form ? form.newImageUri ?? (form.removeImage ? null : form.imageUrl) : null;
+  const shownVideo = form ? form.newVideoUri ?? (form.removeVideo ? null : form.videoUrl) : null;
 
   const choosePhoto = async () => {
     setError('');
@@ -101,6 +119,25 @@ export function RealGiftsAdmin({ notify }: { notify: Notify }) {
       if (uri) setForm((f) => (f ? { ...f, newImageUri: uri, removeImage: false } : f));
     } catch (e: any) {
       setError(e?.message || 'Não foi possível abrir a galeria.');
+    }
+  };
+
+  const chooseVideo = async () => {
+    setError('');
+    try {
+      const v = await pickVideoAsset();
+      if (!v) return;
+      const info = [
+        v.seconds ? `${v.seconds.toFixed(1).replace('.', ',')} s` : '',
+        v.sizeBytes ? `${(v.sizeBytes / 1024 / 1024).toFixed(1).replace('.', ',')} MB` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      setForm((f) =>
+        f ? { ...f, newVideoUri: v.uri, removeVideo: false, videoInfo: info } : f
+      );
+    } catch (e: any) {
+      setError(e?.message || 'Não foi possível abrir o vídeo.');
     }
   };
 
@@ -122,6 +159,9 @@ export function RealGiftsAdmin({ notify }: { notify: Notify }) {
         newImageUri: form.newImageUri || undefined,
         removeImage: form.removeImage && !form.newImageUri,
         currentImagePath: form.imagePath,
+        newVideoUri: form.newVideoUri || undefined,
+        removeVideo: form.removeVideo && !form.newVideoUri,
+        currentVideoPath: form.videoPath,
       });
       setForm(null);
       reload();
@@ -137,7 +177,11 @@ export function RealGiftsAdmin({ notify }: { notify: Notify }) {
     if (!form?.id) return;
     setSaving(true);
     try {
-      await realGiftCatalogService.remove({ id: form.id, imagePath: form.imagePath });
+      await realGiftCatalogService.remove({
+        id: form.id,
+        imagePath: form.imagePath,
+        videoPath: form.videoPath,
+      });
       setForm(null);
       reload();
       notify('Presente excluído');
@@ -222,7 +266,10 @@ export function RealGiftsAdmin({ notify }: { notify: Notify }) {
                   thumbColor={g.active ? '#FFFFFF' : '#f4f3f4'}
                   accessibilityLabel={`${g.name} visível na galeria`}
                 />
-                {!g.imageUrl && <StatusBadge text="Sem foto" />}
+                <View style={{ gap: 4, alignItems: 'flex-end' }}>
+                  {!g.imageUrl && <StatusBadge text="Sem foto" />}
+                  {!g.videoUrl && <StatusBadge text="Efeito ícone" />}
+                </View>
               </View>
             </TouchableOpacity>
           ))
@@ -243,6 +290,35 @@ export function RealGiftsAdmin({ notify }: { notify: Notify }) {
               backgroundColor={form.swatch}
               disabled={saving}
             />
+
+            <Label>Vídeo do efeito (live)</Label>
+            <VideoPicker
+              uri={shownVideo}
+              onPress={chooseVideo}
+              disabled={saving}
+              caption={form.videoInfo || undefined}
+            />
+            {shownVideo ? (
+              <TouchableOpacity
+                onPress={() =>
+                  setForm({
+                    ...form,
+                    newVideoUri: null,
+                    removeVideo: true,
+                    videoInfo: '',
+                  })
+                }
+                disabled={saving}
+                style={{ alignSelf: 'flex-start', marginTop: 6, marginBottom: 4 }}
+              >
+                <Text style={{ color: '#ff8a80', fontWeight: '700', fontSize: 13 }}>Remover vídeo</Text>
+              </TouchableOpacity>
+            ) : (
+              <Hint>
+                Opcional. Sem vídeo, na live o app anima o emoji/ícone do presente físico — bem claro e
+                tranquilo.
+              </Hint>
+            )}
 
             <Label>Nome</Label>
             <TextInput

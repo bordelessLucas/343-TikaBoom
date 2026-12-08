@@ -28,7 +28,8 @@ import { HeartBurst, type HeartBurstHandle } from '../LiveTap/HeartBurst';
 import { TapSurface, type TapPoint } from '../LiveTap/TapSurface';
 import { lightTapHaptic } from '../../lib/haptics';
 import { resolveGiftEffect, getGiftEffectVideo } from '../../lib/giftCatalog';
-import { useLiveGiftCatalog } from '../../hooks/useCatalogs';
+import { useLiveGiftCatalog, useRealGiftCatalog } from '../../hooks/useCatalogs';
+import { formatBRL } from '../../lib/realGiftCatalog';
 import { useNavigation } from '../../routes/NavigationContext';
 import { useAppDialog } from '../AppDialog/AppDialog';
 import { ShareModal } from '../ShareModal/ShareModal';
@@ -41,6 +42,7 @@ import {
   coinsToCents,
   formatCents,
 } from '../../services/walletService';
+import { realGiftService } from '../../services/realGiftService';
 import { usersService } from '../../services/usersService';
 import { messagesService } from '../../services/messagesService';
 import { auth } from '../../lib/supabase';
@@ -63,6 +65,10 @@ type GiftItem = {
   imageUri?: ImageSourcePropType;
   videoUri?: number | string;
   isRealGift?: boolean;
+  emoji?: string;
+  swatch?: string;
+  priceCents?: number;
+  catalogItemId?: string;
 };
 
 function formatViewers(n: number) {
@@ -109,6 +115,7 @@ export function LiveDemoItem({
   const { navigate } = useNavigation();
   const { dialog, showDialog } = useAppDialog();
   const { gifts: remoteGifts } = useLiveGiftCatalog();
+  const { items: realGiftItems } = useRealGiftCatalog();
   const chatScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const inputRef = useRef<TextInput>(null);
   const heartsRef = useRef<HeartBurstHandle>(null);
@@ -148,9 +155,43 @@ export function LiveDemoItem({
         imageUri: { uri: g.imageUrl } as ImageSourcePropType,
         videoUri: g.videoUrl,
       })),
+      ...realGiftItems.map((g) => ({
+        id: `real_${g.id}`,
+        name: g.name,
+        price: 0,
+        priceCents: g.priceCents,
+        catalogItemId: g.id,
+        imageUri: g.imageUrl ? ({ uri: g.imageUrl } as ImageSourcePropType) : undefined,
+        videoUri: g.videoUrl || undefined,
+        isRealGift: true,
+        emoji: g.emoji,
+        swatch: g.swatch,
+      })),
     ],
-    [remoteGifts]
+    [remoteGifts, realGiftItems]
   );
+
+  useEffect(() => {
+    if (!isActive) return;
+    let alive = true;
+    realGiftService.consumeLiveEffect().then((fx) => {
+      if (!alive || !fx) return;
+      setGiftEffect({
+        id: fx.id,
+        name: fx.name,
+        imageUri: fx.imageUri,
+        videoUri: fx.videoUri,
+        emoji: fx.emoji,
+        swatch: fx.swatch,
+        senderName: fx.senderName,
+        targetName: fx.targetName || host.name,
+        isRealGift: true,
+      });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [isActive, liveId, host.name]);
 
   const shareUrl = buildLiveShareUrl(liveId, host.handle);
   const shareMessage = `Estou assistindo a live de ${host.name} no TikaBoom. Entra comigo:`;
@@ -339,7 +380,29 @@ export function LiveDemoItem({
     setChatInput('');
   };
 
+  const openRealGifts = async (preferredItemId?: string) => {
+    setGiftsOpen(false);
+    const hostId = hostUserId || host.userId;
+    await realGiftService.setEntry({
+      recipient: hostId
+        ? {
+            id: hostId,
+            name: host.name,
+            username: host.handle.replace(/^@/, ''),
+            liveId: liveId.startsWith('daily_') || liveId.startsWith('lk_') ? undefined : liveId,
+          }
+        : null,
+      backTo: 'Live',
+      preferredItemId: preferredItemId || null,
+    });
+    navigate('RealGifts');
+  };
+
   const sendGift = async (gift: GiftItem) => {
+    if (gift.isRealGift) {
+      await openRealGifts(gift.catalogItemId || gift.id.replace(/^real_/, ''));
+      return;
+    }
     if (sendingGiftRef.current) return;
     sendingGiftRef.current = true;
     setGiftsOpen(false);
@@ -387,6 +450,8 @@ export function LiveDemoItem({
       videoUri: gift.videoUri ?? fromCatalog?.videoUri ?? getGiftEffectVideo(gift.id),
       senderName: auth.currentUser?.displayName || 'Você',
       targetName: host.name,
+      emoji: gift.emoji,
+      swatch: gift.swatch,
       isRealGift: !!gift.isRealGift || !!fromCatalog?.isRealGift,
     });
     onSendMessage(`enviou ${gift.name}`);
@@ -645,6 +710,30 @@ export function LiveDemoItem({
                 <Ionicons name="close" size={18} color="#fff" />
               </TouchableOpacity>
             </View>
+            <TouchableOpacity
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+                marginHorizontal: 16,
+                marginBottom: 10,
+                paddingHorizontal: 14,
+                paddingVertical: 12,
+                borderRadius: 14,
+                backgroundColor: '#C0F93C',
+              }}
+              onPress={() => openRealGifts()}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="gift" size={22} color="#111" />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: '#111', fontWeight: '800', fontSize: 14 }}>Presente físico</Text>
+                <Text style={{ color: 'rgba(0,0,0,0.65)', fontSize: 11, marginTop: 1 }}>
+                  Camisa, calça, tênis… com efeito na live
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color="#111" />
+            </TouchableOpacity>
             <ScrollView contentContainerStyle={styles.giftsListContent}>
               {allGifts.map((gift) => (
                 <TouchableOpacity
@@ -656,14 +745,28 @@ export function LiveDemoItem({
                   {gift.imageUri ? (
                     <Image source={gift.imageUri} style={styles.giftItemImage} resizeMode="cover" />
                   ) : (
-                    <View style={[styles.giftItemImage, { backgroundColor: 'rgba(255,255,255,0.08)' }]} />
+                    <View
+                      style={[
+                        styles.giftItemImage,
+                        {
+                          backgroundColor: gift.swatch || 'rgba(255,255,255,0.08)',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        },
+                      ]}
+                    >
+                      <Text style={{ fontSize: 28 }}>{gift.emoji || '🎁'}</Text>
+                    </View>
                   )}
                   <View style={styles.giftItemInfo}>
                     <Text style={styles.giftItemName} numberOfLines={1}>
                       {gift.name}
+                      {gift.isRealGift ? ' · físico' : ''}
                     </Text>
                     <Text style={styles.giftItemPrice}>
-                      {formatCents(coinsToCents(gift.price))}
+                      {gift.isRealGift && gift.priceCents != null
+                        ? formatBRL(gift.priceCents)
+                        : formatCents(coinsToCents(gift.price))}
                     </Text>
                   </View>
                 </TouchableOpacity>

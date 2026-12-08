@@ -22,11 +22,11 @@ export const styles = StyleSheet.create({
         alignItems: 'center',
         paddingVertical: 6,
         position: 'relative',
-        minWidth: 80,
+        minWidth: 64,
     },
     tabText: {
         color: 'rgba(255, 255, 255, 0.7)',
-        fontSize: 16,
+        fontSize: 14,
         fontWeight: '600',
         textShadowColor: 'rgba(0, 0, 0, 0.8)',
         textShadowOffset: { width: 0, height: 1 },
@@ -35,7 +35,7 @@ export const styles = StyleSheet.create({
     tabTextActive: {
         color: '#FFFFFF',
         fontWeight: '800',
-        fontSize: 16,
+        fontSize: 14,
         textShadowColor: 'rgba(0, 0, 0, 1)',
         textShadowOffset: { width: 0, height: 1 },
         textShadowRadius: 4,
@@ -43,8 +43,8 @@ export const styles = StyleSheet.create({
     tabUnderline: {
         position: 'absolute',
         bottom: 2,
-        left: '28%',
-        right: '28%',
+        left: '22%',
+        right: '22%',
         height: 3,
         backgroundColor: '#FFFFFF',
         borderRadius: 2,

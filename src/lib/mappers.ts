@@ -45,6 +45,7 @@ export function mapPost(row: any, likedBy: string[] = [], savedBy: string[] = []
     soundTitle: row.sound_title ?? undefined,
     soundArtist: row.sound_artist ?? undefined,
     soundUrl: row.sound_url ?? undefined,
+    soundCredit: row.sound_credit ?? undefined,
     likes: row.likes ?? 0,
     comments: row.comments ?? 0,
     shares: row.shares ?? 0,

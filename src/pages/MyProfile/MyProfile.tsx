@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Dimensions, FlatList, Image, Alert, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Dimensions, FlatList, Image, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialIcons } from '@expo/vector-icons';
 import { pickPhoto } from '../../lib/photoPicker';
@@ -12,6 +12,8 @@ import { styles } from './MyProfile.styles';
 import { useSafePad } from '../../hooks/useSafePad';
 import { PostGridThumb } from '../../components/PostGridThumb/PostGridThumb';
 import { openPostInFeed } from '../../lib/openPost';
+import { useAppDialog } from '../../components/AppDialog/AppDialog';
+import { useToast } from '../../components/ActionToast/ActionToast';
 
 const { width } = Dimensions.get('window');
 const videoWidth = (width - 4) / 3;
@@ -21,6 +23,8 @@ type TabType = 'posts' | 'liked' | 'saved';
 export const MyProfile = () => {
     const { navigate } = useNavigation();
     const safe = useSafePad();
+    const { dialog, showDialog } = useAppDialog();
+    const toast = useToast();
     const [isEditing, setIsEditing] = useState(false);
     const [profileData, setProfileData] = useState<UserProfile | null>(null);
     const [userPosts, setUserPosts] = useState<Post[]>([]);
@@ -177,14 +181,14 @@ export const MyProfile = () => {
                 try {
                     await authService.uploadProfilePhoto(user.uid, photoUri);
                     await loadProfile();
-                    Alert.alert('Sucesso!', 'Foto de perfil atualizada!');
+                    toast.show('Foto de perfil atualizada', 'ok');
                 } finally {
                     setLoading(false);
                 }
             }
         } catch (error: any) {
             setLoading(false);
-            Alert.alert('Erro', error.message || 'Não foi possível atualizar a foto');
+            toast.show(error.message || 'Não foi possível atualizar a foto', 'error');
         }
     };
 
@@ -233,7 +237,7 @@ export const MyProfile = () => {
             }
 
             if (!editDisplayName.trim()) {
-                Alert.alert('Erro', 'Nome não pode estar vazio');
+                toast.show('Nome não pode estar vazio', 'error');
                 return;
             }
 
@@ -248,9 +252,9 @@ export const MyProfile = () => {
 
             await loadProfile();
             setIsEditing(false);
-            Alert.alert('Sucesso!', 'Perfil atualizado com sucesso!');
+            toast.show('Perfil atualizado', 'ok');
         } catch (error: any) {
-            Alert.alert('Erro', error.message || 'Não foi possível atualizar o perfil');
+            toast.show(error.message || 'Não foi possível atualizar o perfil', 'error');
         }
     };
 
@@ -266,35 +270,37 @@ export const MyProfile = () => {
     };
 
     const handleLogout = () => {
-        Alert.alert(
-            'Sair da Conta',
-            'Tem certeza que deseja sair?',
-            [
-                {
-                    text: 'Cancelar',
-                    style: 'cancel',
-                },
+        showDialog({
+            icon: 'logout',
+            title: 'Sair da Conta',
+            message: 'Tem certeza que deseja sair?',
+            buttons: [
+                { text: 'Cancelar', style: 'cancel' },
                 {
                     text: 'Sair',
                     style: 'destructive',
-                    onPress: async () => {
-                        try {
-                            await authService.logout();
-                            // Limpar AsyncStorage
-                            await AsyncStorage.removeItem('currentChatId');
-                            await AsyncStorage.removeItem('currentChatOtherUser');
-                            await AsyncStorage.removeItem('savedEmail');
-                            await AsyncStorage.removeItem('savedPassword');
-                            await AsyncStorage.removeItem('rememberMe');
-                            navigate('Login');
-                        } catch (error: any) {
-                            console.error('Erro ao fazer logout:', error);
-                            Alert.alert('Erro', error.message || 'Não foi possível fazer logout');
-                        }
+                    onPress: () => {
+                        setTimeout(async () => {
+                            try {
+                                await authService.logout();
+                                await AsyncStorage.multiRemove([
+                                    'currentChatId',
+                                    'currentChatOtherUser',
+                                    'savedEmail',
+                                    'savedPassword',
+                                    'rememberMe',
+                                ]);
+                                navigate('Login');
+                                toast.show('Você saiu da conta', 'info');
+                            } catch (error: any) {
+                                console.error('Erro ao fazer logout:', error);
+                                toast.show(error.message || 'Não foi possível sair', 'error');
+                            }
+                        }, 280);
                     },
                 },
-            ]
-        );
+            ],
+        });
     };
 
     const renderVideoItem = ({ item }: { item: Post }) => {
@@ -633,6 +639,7 @@ export const MyProfile = () => {
                 </View>
             </ScrollView>
             </KeyboardAvoidingView>
+            {dialog}
         </LinearGradient>
     );
 };

@@ -138,6 +138,25 @@ export const authService = {
     if (error) throw new Error(error.message);
   },
 
+  /**
+   * Encerra a conta no app: anonimiza o perfil e faz logout.
+   * (Hard-delete de auth.users exige edge function com service role.)
+   */
+  async deleteAccount(): Promise<void> {
+    const uid = auth.currentUser?.uid;
+    if (!uid) throw new Error('Faça login para excluir a conta.');
+
+    const tag = `deleted_${uid.slice(0, 8)}`;
+    await this.updateUserProfile(uid, {
+      displayName: 'Conta removida',
+      username: tag,
+      bio: '',
+      photoURL: '',
+      isPrivate: true,
+    });
+    await this.logout();
+  },
+
   async getUserProfile(uid: string): Promise<UserProfile | null> {
     try {
       const { data, error } = await supabase.from('profiles').select('*').eq('id', uid).maybeSingle();

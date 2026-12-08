@@ -10,30 +10,21 @@ async function enrichPosts(rows: any[]): Promise<Post[]> {
   const ids = rows.map((r) => r.id);
   const uid = auth.currentUser?.uid;
 
-  const [{ data: likes }, { data: saves }] = await Promise.all([
-    supabase.from('post_likes').select('post_id, user_id').in('post_id', ids),
-    supabase.from('post_saves').select('post_id, user_id').in('post_id', ids),
-  ]);
+  // Só flags do usuário atual (contagens já vêm de posts.likes / posts.saves)
+  let likedIds = new Set<string>();
+  let savedIds = new Set<string>();
+  if (uid) {
+    const [{ data: likes }, { data: saves }] = await Promise.all([
+      supabase.from('post_likes').select('post_id').in('post_id', ids).eq('user_id', uid),
+      supabase.from('post_saves').select('post_id').in('post_id', ids).eq('user_id', uid),
+    ]);
+    likedIds = new Set((likes || []).map((l) => l.post_id as string));
+    savedIds = new Set((saves || []).map((s) => s.post_id as string));
+  }
 
-  const likesByPost: Record<string, string[]> = {};
-  const savesByPost: Record<string, string[]> = {};
-  (likes || []).forEach((l) => {
-    (likesByPost[l.post_id] ||= []).push(l.user_id);
-  });
-  (saves || []).forEach((s) => {
-    (savesByPost[s.post_id] ||= []).push(s.user_id);
-  });
-
-  // Preferir só o current user nos arrays se quiser economizar; UI usa includes(uid)
-  return rows.map((row) => {
-    const likedBy = likesByPost[row.id] || [];
-    const savedBy = savesByPost[row.id] || [];
-    // Se não carregamos todos, pelo menos incluir o current user quando soubermos
-    if (uid && !likedBy.includes(uid)) {
-      // already correct if not liked
-    }
-    return mapPost(row, likedBy, savedBy);
-  });
+  return rows.map((row) =>
+    mapPost(row, likedIds.has(row.id) && uid ? [uid] : [], savedIds.has(row.id) && uid ? [uid] : [])
+  );
 }
 
 export const postsService = {
@@ -73,6 +64,7 @@ export const postsService = {
               sound_title: postData.soundTitle ?? null,
               sound_artist: postData.soundArtist ?? null,
               sound_url: postData.soundUrl,
+              ...(postData.soundCredit ? { sound_credit: postData.soundCredit } : {}),
             }
           : {}),
       })
@@ -161,16 +153,60 @@ export const postsService = {
   },
 
   async searchPostsByHashtag(hashtag: string): Promise<Post[]> {
-    const tag = hashtag.toLowerCase();
+    const raw = hashtag.trim().replace(/^#/, '').toLowerCase();
+    if (!raw) return [];
+    // CreateVideo grava com `#`; aceita também sem
+    const tags = [`#${raw}`, raw];
+    const results = await Promise.all(
+      tags.map(async (tag) => {
+        const { data, error } = await supabase
+          .from('posts')
+          .select('*')
+          .contains('hashtags', [tag])
+          .eq('is_private', false)
+          .order('created_at', { ascending: false })
+          .limit(50);
+        if (error) {
+          console.warn('searchPostsByHashtag:', error.message);
+          return [] as any[];
+        }
+        return data || [];
+      })
+    );
+    const map = new Map<string, any>();
+    results.flat().forEach((row) => map.set(row.id, row));
+    return enrichPosts(Array.from(map.values()));
+  },
+
+  /** Busca TikTok-like: texto em título/descrição/user + hashtag. */
+  async searchPosts(query: string, limitCount: number = 40): Promise<Post[]> {
+    const trimmed = query.trim();
+    if (trimmed.length < 2) return [];
+    const raw = trimmed.replace(/^#/, '').toLowerCase();
+    const safe = raw.replace(/[%_,."'\\]/g, '').slice(0, 40);
+    if (!safe) return [];
+
+    const byTag = await this.searchPostsByHashtag(safe).catch(() => [] as Post[]);
+
     const { data, error } = await supabase
       .from('posts')
       .select('*')
-      .contains('hashtags', [tag])
       .eq('is_private', false)
+      .or(
+        `title.ilike.%${safe}%,description.ilike.%${safe}%,author_username.ilike.%${safe}%,author_display_name.ilike.%${safe}%`
+      )
       .order('created_at', { ascending: false })
-      .limit(50);
-    if (error) throw new Error(error.message);
-    return enrichPosts(data || []);
+      .limit(limitCount);
+
+    if (error) {
+      console.warn('searchPosts text:', error.message);
+      return byTag;
+    }
+
+    const byText = await enrichPosts(data || []);
+    const map = new Map<string, Post>();
+    [...byTag, ...byText].forEach((p) => map.set(p.id, p));
+    return Array.from(map.values()).slice(0, limitCount);
   },
 
   async incrementViews(postId: string): Promise<void> {

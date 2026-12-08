@@ -1,5 +1,15 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, Dimensions, TouchableOpacity, Image, Alert, AppState } from 'react-native';
+import React, { useEffect, useRef, useState, memo } from 'react';
+import {
+    View,
+    Text,
+    StyleSheet,
+    Dimensions,
+    TouchableOpacity,
+    Image,
+    Alert,
+    AppState,
+    Platform,
+} from 'react-native';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -26,6 +36,9 @@ interface VideoItemProps {
     username: string;
     description: string;
     isActive: boolean;
+    /** Monta/pré-buffer o player só no ativo ±1 */
+    isNearActive?: boolean;
+    isPaused?: boolean;
     likes: number;
     comments: Comment[];
     saves: number;
@@ -37,20 +50,26 @@ interface VideoItemProps {
     soundUrl?: string;
     soundTitle?: string;
     soundArtist?: string;
+    soundCredit?: string;
+    /** Estado já enriquecido no feed — evita getPost por célula */
+    initialLiked?: boolean;
+    initialSaved?: boolean;
     onView?: () => void;
-    /** Tamanho real da área do feed (medido no layout). Sem isso usa o tamanho da janela. */
+    onUserInteract?: () => void;
     pageWidth?: number;
     pageHeight?: number;
 }
 
 const { width, height } = Dimensions.get('window');
 
-export const VideoItem = ({ 
+function VideoItemComponent({
     videoUri,
     mediaType = 'video',
-    username, 
-    description, 
+    username,
+    description,
     isActive,
+    isNearActive = false,
+    isPaused = false,
     likes: initialLikes,
     comments,
     saves: initialSaves,
@@ -62,10 +81,14 @@ export const VideoItem = ({
     soundUrl,
     soundTitle,
     soundArtist,
+    soundCredit,
+    initialLiked = false,
+    initialSaved = false,
     onView,
+    onUserInteract,
     pageWidth,
     pageHeight,
-}: VideoItemProps) => {
+}: VideoItemProps) {
     const { navigate } = useNavigation();
     const insets = useSafeAreaInsets();
     const bottomPad = Math.max(insets.bottom, 8) + 78;
@@ -79,26 +102,50 @@ export const VideoItem = ({
         }
         navigate('Profile', { userId: authorId });
     };
-    const [isLiked, setIsLiked] = useState(false);
+
+    const [isLiked, setIsLiked] = useState(initialLiked);
     const [likes, setLikes] = useState(initialLikes);
-    const [isSaved, setIsSaved] = useState(false);
+    const [isSaved, setIsSaved] = useState(initialSaved);
     const [saves, setSaves] = useState(initialSaves);
     const [commentsVisible, setCommentsVisible] = useState(false);
     const [shareVisible, setShareVisible] = useState(false);
     const [hasViewed, setHasViewed] = useState(false);
-    const [isLoadingState, setIsLoadingState] = useState(false);
+    const soundTrackRef = useRef<ReturnType<typeof createTrackPlayer> | null>(null);
+    const isPausedRef = useRef(isPaused);
     const isPhoto = mediaType === 'photo';
+    isPausedRef.current = isPaused;
 
-    const player = useVideoPlayer(isPhoto ? null : videoUri, (p) => {
+    // Só cria decoder/buffer no ativo e vizinhos (TikTok-style)
+    const mountPlayer = !isPhoto && (isActive || isNearActive);
+    const playerSource = mountPlayer ? videoUri : null;
+
+    const player = useVideoPlayer(playerSource, (p) => {
         p.loop = true;
         p.muted = false;
+        try {
+            p.bufferOptions = {
+                preferredForwardBufferDuration: 6,
+                minBufferForPlayback: 0.8,
+                prioritizeTimeOverSizeThreshold: true,
+                waitsToMinimizeStalling: true,
+            };
+        } catch {
+            // ignore older native builds
+        }
     });
 
-    // Vídeo que não carrega (link quebrado, sem permissão, sem internet) não pode virar tela preta muda
     const [videoFailed, setVideoFailed] = useState(false);
     const [photoFailed, setPhotoFailed] = useState(false);
+
     useEffect(() => {
-        if (isPhoto) return;
+        setIsLiked(initialLiked);
+        setLikes(initialLikes);
+        setIsSaved(initialSaved);
+        setSaves(initialSaves);
+    }, [postId, initialLiked, initialLikes, initialSaved, initialSaves]);
+
+    useEffect(() => {
+        if (isPhoto || !mountPlayer) return;
         setVideoFailed(false);
         let sub: { remove: () => void } | null = null;
         try {
@@ -107,172 +154,112 @@ export const VideoItem = ({
                 else if (status === 'readyToPlay') setVideoFailed(false);
             });
         } catch {
-            // listener indisponível: segue sem aviso de erro
+            // ignore
         }
         return () => sub?.remove();
-    }, [player, videoUri, isPhoto]);
+    }, [player, videoUri, isPhoto, mountPlayer]);
 
     const retryMedia = () => {
         if (isPhoto) {
             setPhotoFailed(false);
             return;
         }
+        if (!mountPlayer) return;
         setVideoFailed(false);
         try {
             player.replace(videoUri);
-            if (isActive) player.play();
+            if (isActive && !isPaused) player.play();
         } catch {
             setVideoFailed(true);
         }
     };
 
     useEffect(() => {
-        if (isPhoto) return;
-        if (isActive) {
-            player.play();
-
-            // Incrementar visualizações quando o vídeo começa a tocar
-            if (postId && !hasViewed) {
-                postsService.incrementViews(postId);
-                setHasViewed(true);
-                onView?.();
-            }
-            
-            // Recarregar estado quando o vídeo se torna ativo (ao voltar para a página)
-            if (postId && auth.currentUser && !isLoadingState) {
-                const reloadState = async () => {
+        if (isPhoto || !mountPlayer) return;
+        try {
+            if (isActive && !isPaused) {
+                player.play();
+                soundTrackRef.current?.play();
+            } else {
+                player.pause();
+                soundTrackRef.current?.pause();
+                // Vizinho: mantém buffer, volta pro início pra swipe instantâneo
+                if (isNearActive && !isActive) {
                     try {
-                        const post = await postsService.getPost(postId);
-                        if (post) {
-                            const likedBy = post.likedBy || [];
-                            const savedBy = post.savedBy || [];
-                            const user = auth.currentUser;
-                            if (user) {
-                                setIsLiked(likedBy.includes(user.uid));
-                                setIsSaved(savedBy.includes(user.uid));
-                                setLikes(post.likes || 0);
-                                setSaves(post.saves || 0);
-                            }
-                        }
-                    } catch (error) {
-                        console.error('Erro ao recarregar estado ao ativar:', error);
+                        player.currentTime = 0;
+                    } catch {
+                        // ignore
                     }
-                };
-                reloadState();
+                }
             }
-
-            // Verificar se deve abrir comentários automaticamente
-            if (postId && !commentsVisible) {
-                const checkShouldOpenComments = async () => {
-                    try {
-                        const shouldOpen = await AsyncStorage.getItem('shouldOpenComments');
-                        if (shouldOpen === 'true') {
-                            await AsyncStorage.removeItem('shouldOpenComments');
-                            setCommentsVisible(true);
-                        }
-                    } catch (error) {
-                        console.error('Erro ao verificar se deve abrir comentários:', error);
-                    }
-                };
-                // Aguardar um pouco para garantir que o vídeo está carregado
-                setTimeout(checkShouldOpenComments, 500);
-            }
-        } else {
-            player.pause();
+        } catch {
+            // ignore
         }
-    }, [isActive, postId, hasViewed, isLoadingState, commentsVisible, player, isPhoto]);
+    }, [isActive, isPaused, player, isPhoto, mountPlayer, isNearActive]);
 
-    // Som da galeria: toca junto do vídeo enquanto ele está ativo no feed
     useEffect(() => {
-        if (isPhoto || !soundUrl) return;
-        if (!isActive) {
-            player.muted = false;
+        if (!isActive || isPhoto || !postId || hasViewed) return;
+        postsService.incrementViews(postId).catch(() => {});
+        setHasViewed(true);
+        onView?.();
+    }, [isActive, isPhoto, postId, hasViewed, onView]);
+
+    useEffect(() => {
+        if (!isActive || !postId || commentsVisible) return;
+        const t = setTimeout(async () => {
+            try {
+                const shouldOpen = await AsyncStorage.getItem('shouldOpenComments');
+                if (shouldOpen === 'true') {
+                    await AsyncStorage.removeItem('shouldOpenComments');
+                    setCommentsVisible(true);
+                }
+            } catch {
+                // ignore
+            }
+        }, 400);
+        return () => clearTimeout(t);
+    }, [isActive, postId, commentsVisible]);
+
+    useEffect(() => {
+        if (isPhoto || !soundUrl || !isActive || !mountPlayer) {
             return;
         }
-        player.muted = true; // o som escolhido substitui o áudio original
+        player.muted = true;
         const track = createTrackPlayer(soundUrl, { loop: true });
-        track.play(true);
+        soundTrackRef.current = track;
+        if (!isPausedRef.current) track.play(true);
         let sub: { remove: () => void } | null = null;
         try {
-            sub = player.addListener('playToEnd', () => track.play(true));
+            sub = player.addListener('playToEnd', () => {
+                if (!isPausedRef.current) track.play(true);
+            });
         } catch {
-            // sem sincronização no loop – a trilha segue em loop própria
+            // ignore
         }
-        // Música só enquanto o app está na tela (some ao ir para segundo plano)
         const appSub = AppState.addEventListener('change', (state) => {
-            if (state === 'active') track.play();
+            if (state === 'active' && !isPausedRef.current) track.play();
             else track.pause();
         });
         return () => {
             appSub.remove();
             sub?.remove();
-            track.release(); // pausa + libera: a música para ao sair do vídeo
-            player.muted = false;
+            soundTrackRef.current = null;
+            track.release();
+            try {
+                player.muted = false;
+            } catch {
+                // ignore
+            }
         };
-    }, [isActive, soundUrl, isPhoto, player]);
+    }, [isActive, soundUrl, isPhoto, player, mountPlayer]);
 
     useEffect(() => {
         if (isPhoto && isActive && postId && !hasViewed) {
-            postsService.incrementViews(postId);
+            postsService.incrementViews(postId).catch(() => {});
             setHasViewed(true);
             onView?.();
         }
     }, [isPhoto, isActive, postId, hasViewed, onView]);
-
-    // Verificar se o usuário já curtiu/salvou e sincronizar estado
-    useEffect(() => {
-        const user = auth.currentUser;
-        if (postId && user) {
-            const loadPostState = async () => {
-                try {
-                    setIsLoadingState(true);
-                    console.log('🔄 Carregando estado do post do Firebase:', postId);
-                    const post = await postsService.getPost(postId);
-                    if (post) {
-                        const likedBy = post.likedBy || [];
-                        const savedBy = post.savedBy || [];
-                        const userLiked = likedBy.includes(user.uid);
-                        const userSaved = savedBy.includes(user.uid);
-                        console.log('📊 Estado carregado do Firebase:', {
-                            userLiked,
-                            userSaved,
-                            likes: post.likes,
-                            saves: post.saves,
-                            likedByCount: likedBy.length,
-                        });
-                        // SEMPRE usar valores do Firebase, não dos props iniciais
-                        setIsLiked(userLiked);
-                        setIsSaved(userSaved);
-                        setLikes(post.likes || 0);
-                        setSaves(post.saves || 0);
-                    } else {
-                        console.warn('⚠️ Post não encontrado no Firebase:', postId);
-                        // Se não encontrar, usar valores iniciais
-                        setIsLiked(false);
-                        setIsSaved(false);
-                        setLikes(initialLikes);
-                        setSaves(initialSaves);
-                    }
-                } catch (error) {
-                    console.error('❌ Erro ao carregar estado do post:', error);
-                    // Em caso de erro, usar valores iniciais
-                    setIsLiked(false);
-                    setIsSaved(false);
-                    setLikes(initialLikes);
-                    setSaves(initialSaves);
-                } finally {
-                    setIsLoadingState(false);
-                }
-            };
-            loadPostState();
-        } else {
-            // Reset para posts mockados
-            setIsLiked(false);
-            setIsSaved(false);
-            setLikes(initialLikes);
-            setSaves(initialSaves);
-        }
-    }, [postId]); // Removido initialLikes e initialSaves das dependências para sempre recarregar do Firebase
 
     const handleLike = async () => {
         const user = auth.currentUser;
@@ -280,52 +267,24 @@ export const VideoItem = ({
             Alert.alert('Login necessário', 'Você precisa estar logado para curtir posts');
             return;
         }
-
         if (!postId) {
             Alert.alert('Erro', 'Post não encontrado. Não é possível curtir.');
             return;
         }
 
+        const prevLiked = isLiked;
+        const prevLikes = likes;
+        const nextLiked = !isLiked;
+        setIsLiked(nextLiked);
+        setLikes(nextLiked ? likes + 1 : Math.max(0, likes - 1));
+
         try {
-            console.log('❤️ Iniciando like no post:', { postId, userId: user.uid });
-            
-            // Atualizar estado local imediatamente para feedback visual
-            const newLikedState = !isLiked;
-            setIsLiked(newLikedState);
-            setLikes(newLikedState ? likes + 1 : Math.max(0, likes - 1));
-            
-            // Salvar no Firebase
             const result = await postsService.toggleLike(postId, user.uid);
-            console.log('✅ Like salvo no Firebase:', result);
-            
-            // Atualizar com valores reais do Firebase
             setIsLiked(result.liked);
             setLikes(result.likes);
-            
-            // Recarregar o post completo para garantir sincronização total
-            setTimeout(async () => {
-                try {
-                    const post = await postsService.getPost(postId);
-                    if (post) {
-                        const likedBy = post.likedBy || [];
-                        const userLiked = likedBy.includes(user.uid);
-                        console.log('🔄 Estado sincronizado:', {
-                            likes: post.likes,
-                            userLiked,
-                            likedByCount: likedBy.length,
-                        });
-                        setLikes(post.likes || 0);
-                        setIsLiked(userLiked);
-                    }
-                } catch (error) {
-                    console.error('❌ Erro ao recarregar post após like:', error);
-                }
-            }, 500);
         } catch (error: any) {
-            console.error('❌ Erro ao curtir:', error);
-            // Reverter estado local em caso de erro
-            setIsLiked(!isLiked);
-            setLikes(isLiked ? likes - 1 : likes + 1);
+            setIsLiked(prevLiked);
+            setLikes(prevLikes);
             Alert.alert('Erro', error.message || 'Não foi possível curtir o post');
         }
     };
@@ -336,24 +295,24 @@ export const VideoItem = ({
             Alert.alert('Login necessário', 'Você precisa estar logado para salvar posts');
             return;
         }
-
         if (!postId) {
             Alert.alert('Erro', 'Post não encontrado. Não é possível salvar.');
             return;
         }
 
+        const prevSaved = isSaved;
+        const prevSaves = saves;
+        const nextSaved = !isSaved;
+        setIsSaved(nextSaved);
+        setSaves(nextSaved ? saves + 1 : Math.max(0, saves - 1));
+
         try {
             const result = await postsService.toggleSave(postId, user.uid);
             setIsSaved(result.saved);
             setSaves(result.saves);
-            // Recarregar post para garantir sincronização
-            const post = await postsService.getPost(postId);
-            if (post) {
-                setSaves(post.saves || 0);
-                setIsSaved((post.savedBy || []).includes(user.uid));
-            }
         } catch (error: any) {
-            console.error('Erro ao salvar:', error);
+            setIsSaved(prevSaved);
+            setSaves(prevSaves);
             Alert.alert('Erro', error.message || 'Não foi possível salvar o post');
         }
     };
@@ -363,7 +322,7 @@ export const VideoItem = ({
             try {
                 await postsService.sharePost(postId);
                 setShareVisible(true);
-            } catch (error: any) {
+            } catch {
                 Alert.alert('Erro', 'Não foi possível compartilhar');
             }
         } else {
@@ -371,13 +330,15 @@ export const VideoItem = ({
         }
     };
 
+    const frameStyle = [
+        styles.container,
+        pageWidth && pageHeight ? { width: pageWidth, height: pageHeight } : null,
+    ];
+
+    const avatarUri = userProfileImage || creatorProfileImage;
+
     return (
-        <View
-            style={[
-                styles.container,
-                pageWidth && pageHeight ? { width: pageWidth, height: pageHeight } : null,
-            ]}
-        >
+        <View style={frameStyle}>
             {isPhoto ? (
                 <Image
                     source={{ uri: videoUri }}
@@ -385,35 +346,48 @@ export const VideoItem = ({
                     resizeMode="cover"
                     onError={() => setPhotoFailed(true)}
                 />
+            ) : mountPlayer ? (
+                <View style={styles.video} pointerEvents="none" collapsable={false}>
+                    <VideoView
+                        player={player}
+                        style={StyleSheet.absoluteFill}
+                        contentFit="cover"
+                        nativeControls={false}
+                        {...(Platform.OS === 'android' ? { surfaceType: 'textureView' as const } : null)}
+                    />
+                </View>
             ) : (
-                <VideoView
-                    player={player}
-                    style={styles.video}
-                    contentFit="cover"
-                    nativeControls={false}
-                />
+                <View style={styles.videoPlaceholder} />
             )}
 
-            {(videoFailed || photoFailed) && (
+            {!isPhoto && isPaused && isActive ? (
+                <View style={styles.pauseBadge} pointerEvents="none">
+                    <MaterialIcons name="play-arrow" size={72} color="#FFFFFF" />
+                </View>
+            ) : null}
+
+            {(videoFailed || photoFailed) && isActive && (
                 <View style={styles.mediaError} accessibilityRole="alert">
                     <MaterialIcons name="videocam-off" size={40} color="rgba(255,255,255,0.7)" />
                     <Text style={styles.mediaErrorTitle}>
                         {isPhoto ? 'Foto indisponível' : 'Vídeo indisponível'}
                     </Text>
                     <Text style={styles.mediaErrorText}>Não conseguimos carregar este conteúdo agora.</Text>
-                    <TouchableOpacity style={styles.mediaErrorBtn} onPress={retryMedia} accessibilityLabel="Tentar de novo">
+                    <TouchableOpacity
+                        style={styles.mediaErrorBtn}
+                        onPress={retryMedia}
+                        accessibilityLabel="Tentar de novo"
+                    >
                         <Text style={styles.mediaErrorBtnText}>Tentar de novo</Text>
                     </TouchableOpacity>
                 </View>
             )}
-            
-            {/* Botões de interação na lateral direita */}
-            <View style={[styles.actionsContainer, { bottom: bottomPad }]}>
-                {/* Botão de perfil do usuário (topo) */}
-                <TouchableOpacity style={styles.actionButton} onPress={openAuthorProfile}>
+
+            <View style={[styles.actionsContainer, { bottom: bottomPad }]} pointerEvents="box-none">
+                <TouchableOpacity style={styles.actionButton} onPress={openAuthorProfile} onPressIn={onUserInteract}>
                     <View style={styles.profileImageContainer}>
-                        {userProfileImage ? (
-                            <Image source={{ uri: userProfileImage }} style={styles.profileImage} />
+                        {avatarUri ? (
+                            <Image source={{ uri: avatarUri }} style={styles.profileImage} />
                         ) : (
                             <View style={styles.profileImagePlaceholder}>
                                 <MaterialIcons name="person" size={24} color="#FFFFFF" />
@@ -422,103 +396,97 @@ export const VideoItem = ({
                     </View>
                 </TouchableOpacity>
 
-                {/* Botão de Like */}
-                <TouchableOpacity style={styles.actionButton} onPress={handleLike}>
+                <TouchableOpacity style={styles.actionButton} onPress={handleLike} onPressIn={onUserInteract}>
                     <View style={[styles.actionIconContainer, isLiked && styles.likedContainer]}>
-                        <MaterialIcons 
-                            name={isLiked ? "favorite" : "favorite-border"} 
-                            size={28} 
-                            color={isLiked ? "#FF6B6B" : "#FFFFFF"} 
+                        <MaterialIcons
+                            name={isLiked ? 'favorite' : 'favorite-border'}
+                            size={28}
+                            color={isLiked ? '#FF6B6B' : '#FFFFFF'}
                         />
                     </View>
                     <Text style={[styles.actionCount, isLiked && styles.likedCount]}>{likes}</Text>
                 </TouchableOpacity>
 
-                {/* Botão de Comentários */}
-                <TouchableOpacity style={styles.actionButton} onPress={() => setCommentsVisible(true)}>
+                <TouchableOpacity
+                    style={styles.actionButton}
+                    onPress={() => setCommentsVisible(true)}
+                    onPressIn={onUserInteract}
+                >
                     <View style={styles.actionIconContainer}>
                         <MaterialIcons name="comment" size={24} color="#FFFFFF" />
                     </View>
                     <Text style={styles.actionCount}>{comments.length}</Text>
                 </TouchableOpacity>
 
-                {/* Botão de Favoritar */}
-                <TouchableOpacity style={styles.actionButton} onPress={handleSave}>
+                <TouchableOpacity style={styles.actionButton} onPress={handleSave} onPressIn={onUserInteract}>
                     <View style={[styles.actionIconContainer, isSaved && styles.savedContainer]}>
-                        <MaterialIcons 
-                            name={isSaved ? "bookmark" : "bookmark-border"} 
-                            size={28} 
-                            color={isSaved ? "#FFD700" : "#FFFFFF"} 
+                        <MaterialIcons
+                            name={isSaved ? 'bookmark' : 'bookmark-border'}
+                            size={28}
+                            color={isSaved ? '#FFD700' : '#FFFFFF'}
                         />
                     </View>
                     <Text style={[styles.actionCount, isSaved && styles.savedCount]}>{saves}</Text>
                 </TouchableOpacity>
 
-                {/* Botão de Compartilhar */}
-                <TouchableOpacity style={styles.actionButton} onPress={handleShare}>
+                <TouchableOpacity style={styles.actionButton} onPress={handleShare} onPressIn={onUserInteract}>
                     <View style={styles.actionIconContainer}>
                         <MaterialIcons name="share" size={24} color="#FFFFFF" />
                     </View>
                     <Text style={styles.actionCount}>{initialShares}</Text>
                 </TouchableOpacity>
-
-                {/* Foto do criador (embaixo) */}
-                <TouchableOpacity style={styles.actionButton} onPress={openAuthorProfile}>
-                    <View style={styles.profileImageContainer}>
-                        {creatorProfileImage ? (
-                            <Image source={{ uri: creatorProfileImage }} style={styles.profileImage} />
-                        ) : (
-                            <View style={styles.profileImagePlaceholder}>
-                                <MaterialIcons name="person" size={24} color="#FFFFFF" />
-                            </View>
-                        )}
-                    </View>
-                </TouchableOpacity>
             </View>
 
-            {/* Informações do vídeo na parte inferior */}
             <LinearGradient
                 colors={['transparent', 'rgba(0,0,0,0.7)']}
                 style={[styles.gradient, { paddingBottom: bottomPad }]}
+                pointerEvents="box-none"
             >
-                <View style={styles.infoContainer}>
-                    <TouchableOpacity onPress={openAuthorProfile} activeOpacity={0.7}>
+                <View style={styles.infoContainer} pointerEvents="box-none">
+                    <TouchableOpacity onPress={openAuthorProfile} onPressIn={onUserInteract} activeOpacity={0.7}>
                         <Text style={styles.username}>@{username}</Text>
                     </TouchableOpacity>
-                    <Text style={styles.description}>{description}</Text>
+                    <Text style={styles.description} pointerEvents="none">
+                        {description}
+                    </Text>
                     {soundUrl && !isPhoto ? (
-                        <View style={styles.soundRow}>
+                        <View style={styles.soundRow} pointerEvents="none">
                             <MaterialIcons name="music-note" size={16} color="#FFFFFF" />
-                            <Text style={styles.soundText} numberOfLines={1}>
-                                {soundTitle || 'Som original'}
-                                {soundArtist ? ` · ${soundArtist}` : ''}
+                            <Text style={styles.soundText} numberOfLines={2}>
+                                {soundCredit
+                                    ? soundCredit
+                                    : `${soundTitle || 'Som original'}${soundArtist ? ` · ${soundArtist}` : ''}`}
                             </Text>
                         </View>
                     ) : null}
                 </View>
             </LinearGradient>
 
-            {/* Modal de Comentários */}
-            <Comments
-                visible={commentsVisible}
-                onClose={() => setCommentsVisible(false)}
-                comments={comments}
-                videoId=""
-                postId={postId}
-            />
+            {commentsVisible ? (
+                <Comments
+                    visible={commentsVisible}
+                    onClose={() => setCommentsVisible(false)}
+                    comments={comments}
+                    videoId=""
+                    postId={postId}
+                />
+            ) : null}
 
-            {/* Modal de Compartilhamento */}
-            <ShareModal
-                visible={shareVisible}
-                onClose={() => setShareVisible(false)}
-                postId={postId}
-                mediaUrl={videoUri}
-                title={description}
-                username={username}
-            />
+            {shareVisible ? (
+                <ShareModal
+                    visible={shareVisible}
+                    onClose={() => setShareVisible(false)}
+                    postId={postId}
+                    mediaUrl={videoUri}
+                    title={description}
+                    username={username}
+                />
+            ) : null}
         </View>
     );
-};
+}
+
+export const VideoItem = memo(VideoItemComponent);
 
 const styles = StyleSheet.create({
     container: {
@@ -529,6 +497,23 @@ const styles = StyleSheet.create({
     video: {
         width: '100%',
         height: '100%',
+    },
+    videoPlaceholder: {
+        width: '100%',
+        height: '100%',
+        backgroundColor: '#000',
+    },
+    pauseBadge: {
+        position: 'absolute',
+        top: '50%',
+        left: '50%',
+        marginTop: -36,
+        marginLeft: -36,
+        width: 72,
+        height: 72,
+        alignItems: 'center',
+        justifyContent: 'center',
+        zIndex: 40,
     },
     mediaError: {
         position: 'absolute',
@@ -543,7 +528,12 @@ const styles = StyleSheet.create({
         backgroundColor: '#0a0a1a',
     },
     mediaErrorTitle: { color: '#FFFFFF', fontSize: 18, fontWeight: '800', marginTop: 6 },
-    mediaErrorText: { color: 'rgba(255,255,255,0.65)', fontSize: 14, textAlign: 'center', lineHeight: 20 },
+    mediaErrorText: {
+        color: 'rgba(255,255,255,0.65)',
+        fontSize: 14,
+        textAlign: 'center',
+        lineHeight: 20,
+    },
     mediaErrorBtn: {
         marginTop: 10,
         paddingHorizontal: 20,
@@ -557,6 +547,7 @@ const styles = StyleSheet.create({
         right: 12,
         alignItems: 'center',
         gap: 16,
+        zIndex: 30,
     },
     actionButton: {
         alignItems: 'center',
@@ -618,6 +609,7 @@ const styles = StyleSheet.create({
         justifyContent: 'flex-end',
         paddingHorizontal: 16,
         paddingTop: 40,
+        zIndex: 25,
         paddingRight: 86,
     },
     infoContainer: {

@@ -35,14 +35,19 @@ export function FilterPicker({ selectedId, onSelect, onClose }: Props) {
               onPress={() => onSelect(f.id)}
               activeOpacity={0.85}
             >
-              <View
-                style={[
-                  styles.swatch,
-                  { backgroundColor: f.swatch },
-                  active && styles.swatchActive,
-                ]}
-              >
-                {f.id === 'normal' && <Text style={styles.normalMark}>∅</Text>}
+              <View style={[styles.swatchOuter, active && styles.swatchOuterActive]}>
+                <View style={[styles.swatch, { backgroundColor: f.swatch }]}>
+                  {f.layers.slice(0, 2).map((layer, i) => (
+                    <View
+                      key={`${f.id}-l-${i}`}
+                      style={[
+                        StyleSheet.absoluteFillObject,
+                        { backgroundColor: layer.color, opacity: Math.min(layer.opacity + 0.25, 0.55) },
+                      ]}
+                    />
+                  ))}
+                  {f.id === 'normal' && <Text style={styles.normalMark}>∅</Text>}
+                </View>
               </View>
               <Text style={[styles.name, active && styles.nameActive]} numberOfLines={1}>
                 {f.name}
@@ -57,7 +62,7 @@ export function FilterPicker({ selectedId, onSelect, onClose }: Props) {
 
 const styles = StyleSheet.create({
   wrap: {
-    backgroundColor: 'rgba(0,0,0,0.72)',
+    backgroundColor: 'rgba(0,0,0,0.78)',
     paddingTop: 10,
     paddingBottom: 14,
     borderTopLeftRadius: 16,
@@ -83,29 +88,34 @@ const styles = StyleSheet.create({
   },
   row: {
     paddingHorizontal: 12,
-    gap: 12,
+    gap: 14,
   },
   item: {
     alignItems: 'center',
-    width: 64,
+    width: 72,
   },
-  swatch: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+  swatchOuter: {
+    padding: 3,
+    borderRadius: 40,
     borderWidth: 2,
     borderColor: 'transparent',
+  },
+  swatchOuterActive: {
+    borderColor: '#FFFFFF',
+  },
+  swatch: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    overflow: 'hidden',
     justifyContent: 'center',
     alignItems: 'center',
   },
-  swatchActive: {
-    borderColor: '#C0F93C',
-    transform: [{ scale: 1.06 }],
-  },
   normalMark: {
     color: '#111',
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: '700',
+    zIndex: 2,
   },
   name: {
     marginTop: 6,
@@ -114,6 +124,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   nameActive: {
-    color: '#C0F93C',
+    color: '#FFFFFF',
   },
 });

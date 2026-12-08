@@ -6,18 +6,18 @@ import {
     Text,
     TouchableOpacity,
     Image,
+    ActivityIndicator,
+    StyleSheet,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { TopBar } from '../../components/TopBar/TopBar';
+import { TopBar, type TopBarTab } from '../../components/TopBar/TopBar';
 import { BattleItem } from '../../components/BattleItem/BattleItem';
-import { LiveDemoItem } from '../../components/LiveDemoItem/LiveDemoItem';
 import { useNavigation } from '../../routes/NavigationContext';
 import { livesService, LiveSession } from '../../services/livesService';
 import { listDailyRooms, isDailyConfigured } from '../../services/dailyService';
-import type { LivePetSnapshot } from '../../types/models';
 import { styles } from './Live.styles';
 
 const LIVE_ID_KEY = '@tikaboom_watching_live_id';
@@ -61,54 +61,15 @@ const mockBattles: Battle[] = [
     },
 ];
 
-interface SoloDemoLive {
-    id: string;
-    videoUri: string;
-    host: { name: string; handle: string; color: string; userId?: string };
-    title: string;
-    viewerCount: number;
-    likeCount: number;
-    chatMessages: ChatMessage[];
-    pet: LivePetSnapshot | null;
-}
-
-/** Live demo solo — mesma lógica de feed das batalhas, com 1 pessoa */
-const mockSoloLives: SoloDemoLive[] = [
-    {
-        id: 'solo-1',
-        videoUri:
-            'https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_1MB.mp4',
-        host: { name: 'Marina', handle: '@marina_live', color: '#C0F93C' },
-        title: 'Live demo · estrutura de 1 pessoa',
-        viewerCount: 328,
-        likeCount: 1840,
-        chatMessages: [
-            { id: '1', user: 'Leo', message: 'Cheguei! 🔥', timestamp: 'agora' },
-            { id: '2', user: 'Bia', message: 'Manda um presente com vídeo!', timestamp: 'agora' },
-            { id: '3', user: 'Rafa', message: 'O pet tá fofo demais', timestamp: 'agora' },
-            { id: '4', user: 'Sistema', message: 'Toque num comentário para responder, ver perfil ou denunciar', timestamp: 'agora' },
-        ],
-        pet: {
-            species: 'cat',
-            name: 'Luna',
-            xp: 120,
-            hunger: 82,
-            hygiene: 90,
-            happiness: 88,
-        },
-    },
-];
-
 export const Live = () => {
     const { currentScreen, navigate } = useNavigation();
     const insets = useSafeAreaInsets();
     const { height } = useWindowDimensions();
-    // TopBar compacta (tabs + submenu) — host da live fica logo abaixo
     const topBarOffset = Math.max(insets.top, 8) + 72;
-    const [activeTab, setActiveTab] = useState<'forYou' | 'lives'>('lives');
+    const bottomNavPad = Math.max(insets.bottom, 8) + 72;
+    const [activeTab, setActiveTab] = useState<TopBarTab>('lives');
     const [liveMode, setLiveMode] = useState<'lives' | 'battle'>('lives');
     const [battles, setBattles] = useState<Battle[]>(mockBattles);
-    const [soloLives, setSoloLives] = useState<SoloDemoLive[]>(mockSoloLives);
     const [activeLives, setActiveLives] = useState<LiveSession[]>([]);
     const [loadingLives, setLoadingLives] = useState(true);
     const [currentIndex, setCurrentIndex] = useState(0);
@@ -154,7 +115,6 @@ export const Live = () => {
             }
         }
 
-        // Merge por roomName (Firestore tem prioridade de título)
         const map = new Map<string, LiveSession>();
         for (const l of fromDaily) map.set(l.roomName, l);
         for (const l of fromFs) map.set(l.roomName || l.id, l);
@@ -164,13 +124,9 @@ export const Live = () => {
 
     useEffect(() => {
         loadLives();
-        const unsub = livesService.subscribeActiveLives((lives) => {
-            if (lives.length > 0) {
-                setActiveLives(lives);
-                setLoadingLives(false);
-            } else {
-                loadLives();
-            }
+        const unsub = livesService.subscribeActiveLives(() => {
+            // Sempre mescla de novo (DB + Daily) pra cartão abrir com roomUrl
+            loadLives();
         });
         const poll = setInterval(loadLives, 15000);
         return () => {
@@ -179,10 +135,33 @@ export const Live = () => {
         };
     }, []);
 
+    // Voltou pro feed Lives → atualiza cartões na hora
+    useEffect(() => {
+        if (currentScreen === 'Live') {
+            loadLives();
+        }
+    }, [currentScreen]);
+
     const openLive = async (live: LiveSession) => {
+        let roomUrl = live.roomUrl || '';
+        const provider =
+            live.provider ||
+            (roomUrl.includes('daily.co') ? 'daily' : isDailyConfigured() ? 'daily' : 'livekit');
+
+        // Cartão sem URL (só roomName) → resolve no Daily pra Assistir funcionar
+        if (!roomUrl && live.roomName && (provider === 'daily' || isDailyConfigured())) {
+            try {
+                const { getDailyRoom } = await import('../../services/dailyService');
+                const room = await getDailyRoom(live.roomName);
+                roomUrl = room.url;
+            } catch (e) {
+                console.warn('Não foi possível resolver URL da sala Daily:', e);
+            }
+        }
+
         await AsyncStorage.setItem(LIVE_ID_KEY, live.id);
-        if (live.roomUrl) {
-            await AsyncStorage.setItem(LIVE_ROOM_URL_KEY, live.roomUrl);
+        if (roomUrl) {
+            await AsyncStorage.setItem(LIVE_ROOM_URL_KEY, roomUrl);
         } else {
             await AsyncStorage.removeItem(LIVE_ROOM_URL_KEY);
         }
@@ -191,8 +170,13 @@ export const Live = () => {
         } else {
             await AsyncStorage.removeItem(LIVE_ROOM_NAME_KEY);
         }
-        await AsyncStorage.setItem(LIVE_PROVIDER_KEY, live.provider || 'livekit');
+        await AsyncStorage.setItem(LIVE_PROVIDER_KEY, provider);
         navigate('LiveWatch');
+    };
+
+    const goStartLive = async () => {
+        await AsyncStorage.setItem('@tikaboom_open_create_live', '1');
+        navigate('CreateVideo');
     };
 
     const onViewableItemsChanged = useRef(({ viewableItems }: any) => {
@@ -226,27 +210,6 @@ export const Live = () => {
         );
     };
 
-    const handleSoloSendMessage = (liveId: string, message: string) => {
-        setSoloLives((prev) =>
-            prev.map((live) => {
-                if (live.id !== liveId) return live;
-                return {
-                    ...live,
-                    chatMessages: [
-                        ...live.chatMessages,
-                        {
-                            id: Date.now().toString(),
-                            user: 'Você',
-                            message,
-                            timestamp: 'agora',
-                        },
-                    ],
-                };
-            })
-        );
-    };
-
-    /** Tap Tap em batalha: cada toque vale 1 ponto para o lado tocado */
     const handleBattleTap = (battleId: string, side: 'A' | 'B', points: number) => {
         setBattles((prev) =>
             prev.map((battle) =>
@@ -259,19 +222,8 @@ export const Live = () => {
         );
     };
 
-    const handleSoloTap = (liveId: string, points: number) => {
-        setSoloLives((prev) =>
-            prev.map((live) =>
-                live.id !== liveId ? live : { ...live, likeCount: live.likeCount + points }
-            )
-        );
-    };
-
-    /** Sem bottom nav: batalha e live usam quase a tela toda */
-    const battlePageHeight = Math.max(height - topBarOffset, 500);
-    const soloPageHeight = height;
-    const soloTopOffset = Math.max(insets.top, 8) + 64;
-    const soloBottomOffset = Math.max(insets.bottom, 12) + 14;
+    const battlePageHeight = Math.max(height - topBarOffset - bottomNavPad, 500);
+    const livePageHeight = Math.max(height - topBarOffset - bottomNavPad, 520);
 
     const renderBattle = ({ item, index }: { item: Battle; index: number }) => (
         <View style={{ width: '100%', height: battlePageHeight }}>
@@ -293,57 +245,77 @@ export const Live = () => {
         </View>
     );
 
-    const renderSoloDemo = ({ item, index }: { item: SoloDemoLive; index: number }) => (
-        <View style={{ width: '100%', height: soloPageHeight }}>
-            <LiveDemoItem
-                liveId={item.id}
-                videoUri={item.videoUri}
-                host={item.host}
-                title={item.title}
-                viewerCount={item.viewerCount}
-                likeCount={item.likeCount}
-                isActive={index === currentIndex}
-                chatMessages={item.chatMessages}
-                pet={item.pet}
-                topOffset={soloTopOffset}
-                bottomOffset={soloBottomOffset}
-                onSendMessage={(message) => handleSoloSendMessage(item.id, message)}
-                onTapPoints={(points) => handleSoloTap(item.id, points)}
-                onChatDragStart={() => setIsChatDragging(true)}
-                onChatDragEnd={() => setIsChatDragging(false)}
-            />
-        </View>
-    );
-
     const renderLiveCard = ({ item }: { item: LiveSession }) => (
-        <TouchableOpacity style={liveListStyles.card} onPress={() => openLive(item)} activeOpacity={0.9}>
-            <View style={liveListStyles.avatarWrap}>
+        <TouchableOpacity
+            style={[liveFeedStyles.page, { height: livePageHeight }]}
+            onPress={() => openLive(item)}
+            activeOpacity={0.95}
+        >
+            <LinearGradient
+                colors={['#12121f', '#1a1a2e', '#0f1419']}
+                style={StyleSheet.absoluteFill}
+            />
+            <View style={liveFeedStyles.centerStage}>
                 {item.hostPhotoURL ? (
-                    <Image source={{ uri: item.hostPhotoURL }} style={liveListStyles.avatar} />
+                    <Image source={{ uri: item.hostPhotoURL }} style={liveFeedStyles.heroAvatar} />
                 ) : (
-                    <View style={[liveListStyles.avatar, liveListStyles.avatarFallback]}>
-                        <Text style={liveListStyles.avatarLetter}>
-                            {(item.hostDisplayName || 'L')[0].toUpperCase()}
+                    <View style={[liveFeedStyles.heroAvatar, liveFeedStyles.heroFallback]}>
+                        <Text style={liveFeedStyles.heroLetter}>
+                            {(item.hostDisplayName || item.hostUsername || 'L')[0].toUpperCase()}
                         </Text>
                     </View>
                 )}
-                <View style={liveListStyles.livePill}>
-                    <Text style={liveListStyles.livePillText}>AO VIVO</Text>
+                <View style={liveFeedStyles.liveBadge}>
+                    <View style={liveFeedStyles.liveDot} />
+                    <Text style={liveFeedStyles.liveBadgeText}>AO VIVO</Text>
                 </View>
-            </View>
-            <View style={liveListStyles.info}>
-                <Text style={liveListStyles.title} numberOfLines={1}>
+                <Text style={liveFeedStyles.hostName} numberOfLines={1}>
+                    {item.hostDisplayName || item.hostUsername}
+                </Text>
+                <Text style={liveFeedStyles.hostHandle} numberOfLines={1}>
+                    @{item.hostUsername}
+                </Text>
+                <Text style={liveFeedStyles.title} numberOfLines={2}>
                     {item.title}
                 </Text>
-                <Text style={liveListStyles.host} numberOfLines={1}>
-                    {item.hostDisplayName} · @{item.hostUsername}
+                <Text style={liveFeedStyles.meta}>
+                    {item.viewerCount} assistindo
+                    {item.likeCount ? ` · ${item.likeCount} curtidas` : ''}
                 </Text>
-                <Text style={liveListStyles.meta}>
-                    {item.viewerCount} assistindo · {item.provider === 'livekit' ? 'LiveKit' : item.provider === 'daily' ? 'Daily' : 'Local'}
-                </Text>
+                <TouchableOpacity
+                    style={liveFeedStyles.watchBtn}
+                    onPress={() => openLive(item)}
+                    activeOpacity={0.85}
+                >
+                    <Ionicons name="play" size={18} color="#111" />
+                    <Text style={liveFeedStyles.watchBtnText}>Assistir</Text>
+                </TouchableOpacity>
             </View>
-            <Ionicons name="chevron-forward" size={20} color="rgba(255,255,255,0.5)" />
         </TouchableOpacity>
+    );
+
+    const renderEmptyLives = () => (
+        <View style={liveFeedStyles.emptyWrap}>
+            {loadingLives ? (
+                <ActivityIndicator size="large" color="#C0F93C" />
+            ) : (
+                <>
+                    <Ionicons name="radio-outline" size={48} color="rgba(255,255,255,0.45)" />
+                    <Text style={liveFeedStyles.emptyTitle}>Nenhuma live no ar</Text>
+                    <Text style={liveFeedStyles.emptyText}>
+                        Quando alguém iniciar uma live, ela aparece aqui com os dados reais.
+                    </Text>
+                    <TouchableOpacity
+                        style={liveFeedStyles.watchBtn}
+                        onPress={goStartLive}
+                        activeOpacity={0.85}
+                    >
+                        <Ionicons name="videocam" size={18} color="#111" />
+                        <Text style={liveFeedStyles.watchBtnText}>Iniciar live</Text>
+                    </TouchableOpacity>
+                </>
+            )}
+        </View>
     );
 
     return (
@@ -361,40 +333,33 @@ export const Live = () => {
             />
 
             {liveMode === 'lives' ? (
-                <View style={{ flex: 1 }}>
-                    <FlatList
-                        data={soloLives}
-                        renderItem={renderSoloDemo}
-                        keyExtractor={(item) => item.id}
-                        pagingEnabled
-                        showsVerticalScrollIndicator={false}
-                        snapToInterval={soloPageHeight}
-                        snapToAlignment="start"
-                        decelerationRate="fast"
-                        scrollEnabled={!isChatDragging}
-                        onViewableItemsChanged={onViewableItemsChanged}
-                        viewabilityConfig={viewabilityConfig}
-                        getItemLayout={(_, index) => ({
-                            length: soloPageHeight,
-                            offset: soloPageHeight * index,
-                            index,
-                        })}
-                    />
-                    {activeLives.length > 0 && (
-                        <View style={[liveListStyles.realStrip, { top: topBarOffset }]}>
-                            <FlatList
-                                data={activeLives}
-                                keyExtractor={(item) => item.id}
-                                renderItem={renderLiveCard}
-                                horizontal
-                                showsHorizontalScrollIndicator={false}
-                                contentContainerStyle={liveListStyles.realStripList}
-                            />
-                        </View>
+                <View style={{ flex: 1, paddingTop: topBarOffset, paddingBottom: bottomNavPad }}>
+                    {activeLives.length === 0 ? (
+                        renderEmptyLives()
+                    ) : (
+                        <FlatList
+                            data={activeLives}
+                            renderItem={renderLiveCard}
+                            keyExtractor={(item) => item.id}
+                            pagingEnabled
+                            showsVerticalScrollIndicator={false}
+                            snapToInterval={livePageHeight}
+                            snapToAlignment="start"
+                            decelerationRate="fast"
+                            onViewableItemsChanged={onViewableItemsChanged}
+                            viewabilityConfig={viewabilityConfig}
+                            getItemLayout={(_, index) => ({
+                                length: livePageHeight,
+                                offset: livePageHeight * index,
+                                index,
+                            })}
+                            refreshing={loadingLives}
+                            onRefresh={loadLives}
+                        />
                     )}
                 </View>
             ) : (
-                <View style={{ flex: 1, paddingTop: topBarOffset }}>
+                <View style={{ flex: 1, paddingTop: topBarOffset, paddingBottom: bottomNavPad }}>
                     <FlatList
                         ref={flatListRef}
                         data={battles}
@@ -420,48 +385,112 @@ export const Live = () => {
     );
 };
 
-const liveListStyles = {
-    realStrip: {
-        position: 'absolute' as const,
-        left: 0,
-        right: 0,
-        zIndex: 40,
-        paddingVertical: 6,
-        backgroundColor: 'rgba(0,0,0,0.35)',
+const liveFeedStyles = StyleSheet.create({
+    page: {
+        width: '100%',
+        justifyContent: 'center',
+        alignItems: 'center',
+        overflow: 'hidden',
     },
-    realStripList: {
-        paddingHorizontal: 12,
-        gap: 10,
-    },
-    card: {
-        flexDirection: 'row' as const,
-        alignItems: 'center' as const,
-        backgroundColor: 'rgba(255,255,255,0.12)',
-        borderRadius: 14,
-        padding: 8,
+    centerStage: {
+        alignItems: 'center',
+        paddingHorizontal: 28,
         gap: 8,
-        width: 220,
     },
-    avatarWrap: { position: 'relative' as const },
-    avatar: { width: 44, height: 44, borderRadius: 22 },
-    avatarFallback: {
+    heroAvatar: {
+        width: 112,
+        height: 112,
+        borderRadius: 56,
+        borderWidth: 3,
+        borderColor: '#C0F93C',
+        marginBottom: 8,
+    },
+    heroFallback: {
         backgroundColor: '#C0F93C',
-        justifyContent: 'center' as const,
-        alignItems: 'center' as const,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
-    avatarLetter: { color: '#111', fontWeight: '800' as const, fontSize: 16 },
-    livePill: {
-        position: 'absolute' as const,
-        bottom: -4,
-        alignSelf: 'center' as const,
+    heroLetter: {
+        color: '#111',
+        fontSize: 42,
+        fontWeight: '800',
+    },
+    liveBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
         backgroundColor: '#FF2D55',
-        borderRadius: 4,
-        paddingHorizontal: 5,
-        paddingVertical: 1,
+        paddingHorizontal: 10,
+        paddingVertical: 4,
+        borderRadius: 6,
+        marginBottom: 4,
     },
-    livePillText: { color: '#fff', fontSize: 8, fontWeight: '800' as const },
-    info: { flex: 1, gap: 2 },
-    title: { color: '#fff', fontWeight: '700' as const, fontSize: 13 },
-    host: { color: 'rgba(255,255,255,0.65)', fontSize: 11 },
-    meta: { color: 'rgba(255,255,255,0.45)', fontSize: 10, marginTop: 2 },
-};
+    liveDot: {
+        width: 6,
+        height: 6,
+        borderRadius: 3,
+        backgroundColor: '#fff',
+    },
+    liveBadgeText: {
+        color: '#fff',
+        fontSize: 11,
+        fontWeight: '800',
+        letterSpacing: 0.6,
+    },
+    hostName: {
+        color: '#fff',
+        fontSize: 22,
+        fontWeight: '800',
+    },
+    hostHandle: {
+        color: 'rgba(255,255,255,0.55)',
+        fontSize: 14,
+        marginBottom: 4,
+    },
+    title: {
+        color: 'rgba(255,255,255,0.88)',
+        fontSize: 16,
+        textAlign: 'center',
+        lineHeight: 22,
+        marginBottom: 4,
+    },
+    meta: {
+        color: 'rgba(255,255,255,0.45)',
+        fontSize: 13,
+        marginBottom: 16,
+    },
+    watchBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        backgroundColor: '#C0F93C',
+        paddingHorizontal: 22,
+        paddingVertical: 12,
+        borderRadius: 24,
+    },
+    watchBtnText: {
+        color: '#111',
+        fontSize: 15,
+        fontWeight: '800',
+    },
+    emptyWrap: {
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 32,
+        gap: 12,
+    },
+    emptyTitle: {
+        color: '#fff',
+        fontSize: 20,
+        fontWeight: '800',
+        marginTop: 8,
+    },
+    emptyText: {
+        color: 'rgba(255,255,255,0.55)',
+        fontSize: 14,
+        textAlign: 'center',
+        lineHeight: 20,
+        marginBottom: 12,
+    },
+});

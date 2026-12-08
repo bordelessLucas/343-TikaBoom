@@ -9,6 +9,7 @@ import { MyProfile } from "../pages/MyProfile/MyProfile";
 import { Chat } from "../pages/Chat/Chat";
 import { Search } from "../pages/Search/Search";
 import { Live } from "../pages/Live/Live";
+import { Cameras } from "../pages/Cameras/Cameras";
 import { Friends } from "../pages/Friends/Friends";
 import { Settings } from "../pages/Settings/Settings";
 import { Wallet } from "../pages/Wallet/Wallet";
@@ -51,6 +52,8 @@ export const Router = () => {
         return <Search />;
       case "Live":
         return <Live />;
+      case "Cameras":
+        return <Cameras />;
       case "Friends":
         return <Friends />;
       case "Settings":
@@ -84,8 +87,8 @@ export const Router = () => {
     }
   };
 
-  // Live / câmera / watch: tela cheia sem bottom nav
-  const showBottomNav = ["Home", "Messages", "MyProfile", "Friends"].includes(currentScreen);
+  // Câmera / assistir live: tela cheia sem bottom nav (lista de lives mantém a nav)
+  const showBottomNav = ["Home", "Live", "Cameras", "Messages", "MyProfile", "Friends"].includes(currentScreen);
 
   return (
     <>

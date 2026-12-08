@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TextInput, TouchableOpacity, Image, Alert } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, Image } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialIcons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useNavigation } from "../../routes/NavigationContext";
 import { authService } from '../../services/authService';
 import { KeyboardAvoid } from '../../components/KeyboardAvoid/KeyboardAvoid';
+import { useToast } from '../../components/ActionToast/ActionToast';
 import { styles } from '../Login/Login.styles';
 const logo = require('../../../assets/tikafundo.png');
 	
@@ -18,6 +19,7 @@ export const Login = () => {
     const [error, setError] = useState('');
     const [rememberMe, setRememberMe] = useState(true);
     const {navigate} = useNavigation();
+    const toast = useToast();
 
     // Carregar credenciais salvas ao abrir a tela
     useEffect(() => {
@@ -78,6 +80,7 @@ export const Login = () => {
                 await AsyncStorage.setItem('rememberMe', 'false');
             }
             
+            toast.show('Bem-vindo de volta!', 'ok');
             navigate("Home");
         } catch (error: any) {
             setError(error.message || "Erro ao fazer login. Verifique suas credenciais.");

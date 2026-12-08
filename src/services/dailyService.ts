@@ -1,11 +1,8 @@
 /**
- * Daily.co — salas de vídeo para LIVE (funciona via WebView no Expo Go).
+ * Daily.co — salas de vídeo para LIVE (WebView / Prebuilt).
  *
- * 1) Crie conta free: https://dashboard.daily.co
- * 2) Copie a API key → EXPO_PUBLIC_DAILY_API_KEY no .env
- * 3) (Opcional) EXPO_PUBLIC_DAILY_DOMAIN=seu-subdominio.daily.co
- *
- * Em produção, mova a API key para Cloud Functions.
+ * 1) https://dashboard.daily.co → API key
+ * 2) EXPO_PUBLIC_DAILY_API_KEY no .env
  */
 
 import Constants from 'expo-constants';
@@ -34,12 +31,23 @@ export type DailyRoom = {
   url: string;
 };
 
-/** Cria uma sala efêmera para a LIVE */
-export async function createDailyRoom(roomName: string): Promise<DailyRoom> {
+type CreateRoomOpts = {
+  /** private = só quem tem meeting token entra (câmeras CFTV) */
+  privacy?: 'public' | 'private';
+};
+
+/** Cria sala sem pré-join (sem "Enter your name") */
+export async function createDailyRoom(
+  roomName: string,
+  opts: CreateRoomOpts = {}
+): Promise<DailyRoom> {
   const apiKey = getDailyApiKey();
   if (!apiKey) {
     throw new Error('Daily não configurado. Adicione EXPO_PUBLIC_DAILY_API_KEY no .env');
   }
+
+  const safeName = roomName.slice(0, 60).replace(/[^a-zA-Z0-9_-]/g, '-');
+  const privacy = opts.privacy ?? 'public';
 
   const res = await fetch(`${DAILY_API}/rooms`, {
     method: 'POST',
@@ -48,29 +56,67 @@ export async function createDailyRoom(roomName: string): Promise<DailyRoom> {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      name: roomName.slice(0, 60).replace(/[^a-zA-Z0-9_-]/g, '-'),
-      privacy: 'public',
+      name: safeName,
+      privacy,
       properties: {
-        exp: Math.floor(Date.now() / 1000) + 60 * 60 * 6, // 6h
-        enable_chat: true,
+        exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 30,
+        enable_chat: false,
         start_video_off: false,
-        start_audio_off: false,
+        start_audio_off: privacy === 'private',
         enable_screenshare: false,
+        // Sem pré-join — join nativo via Daily RN SDK
+        enable_prejoin_ui: false,
+        // Menos UI do Daily — controles ficam no app TikaBoom
+        enable_people_ui: false,
+        enable_network_ui: false,
+        enable_emoji_reactions: false,
+        enable_hand_raising: false,
       },
     }),
   });
 
   if (!res.ok) {
     const text = await res.text();
-    // Sala já existe → buscar
     if (res.status === 400 && text.toLowerCase().includes('already')) {
-      return getDailyRoom(roomName);
+      const existing = await getDailyRoom(safeName);
+      await ensureDailyRoomNoPrejoin(safeName).catch(() => {});
+      return existing;
     }
     throw new Error(`Daily criar sala falhou (${res.status}): ${text}`);
   }
 
   const data = await res.json();
   return { name: data.name, url: data.url };
+}
+
+/** Sala privada para câmera de segurança do usuário */
+export async function createPrivateCameraRoom(roomName: string): Promise<DailyRoom> {
+  return createDailyRoom(roomName, { privacy: 'private' });
+}
+
+/** Garante que salas antigas também fiquem sem pré-join */
+export async function ensureDailyRoomNoPrejoin(roomName: string): Promise<void> {
+  const apiKey = getDailyApiKey();
+  if (!apiKey) return;
+  await fetch(`${DAILY_API}/rooms/${encodeURIComponent(roomName)}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      properties: {
+        enable_prejoin_ui: false,
+        start_video_off: false,
+        start_audio_off: false,
+        enable_chat: false,
+        enable_people_ui: false,
+        enable_network_ui: false,
+        enable_emoji_reactions: false,
+        enable_hand_raising: false,
+      },
+    }),
+  }).catch(() => {});
 }
 
 export async function getDailyRoom(roomName: string): Promise<DailyRoom> {
@@ -85,7 +131,46 @@ export async function getDailyRoom(roomName: string): Promise<DailyRoom> {
   return { name: data.name, url: data.url };
 }
 
-/** Encerra/deleta a sala (opcional) */
+/** Token com user_name → pula "Enter your name" e identifica o participante */
+export async function createDailyMeetingToken(params: {
+  roomName: string;
+  userName: string;
+  isOwner?: boolean;
+  /** Viewer: false pra não pedir nome. Host: true pra liberar câmera com toque. */
+  enablePrejoinUi?: boolean;
+}): Promise<string> {
+  const apiKey = getDailyApiKey();
+  if (!apiKey) throw new Error('Daily não configurado');
+
+  const res = await fetch(`${DAILY_API}/meeting-tokens`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      properties: {
+        room_name: params.roomName,
+        user_name: (params.userName || 'TikaBoom').slice(0, 40),
+        is_owner: !!params.isOwner,
+        enable_screenshare: false,
+        start_video_off: false,
+        start_audio_off: false,
+        enable_prejoin_ui: params.enablePrejoinUi ?? !!params.isOwner,
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Daily token falhou (${res.status}): ${text}`);
+  }
+
+  const data = await res.json();
+  if (!data?.token) throw new Error('Daily token vazio');
+  return data.token as string;
+}
+
 export async function deleteDailyRoom(roomName: string): Promise<void> {
   const apiKey = getDailyApiKey();
   if (!apiKey) return;
@@ -95,7 +180,6 @@ export async function deleteDailyRoom(roomName: string): Promise<void> {
   }).catch(() => {});
 }
 
-/** Lista salas ativas no Daily (fallback se Firestore estiver bloqueado) */
 export async function listDailyRooms(): Promise<DailyRoom[]> {
   const apiKey = getDailyApiKey();
   if (!apiKey) return [];
@@ -114,11 +198,20 @@ export async function listDailyRooms(): Promise<DailyRoom[]> {
     .map((r) => ({ name: r.name as string, url: r.url as string }));
 }
 
-export function buildDailyEmbedUrl(roomUrl: string, userName: string, isOwner: boolean): string {
+/** URL do Prebuilt com nome + token (sem pedido de nome no meio da tela) */
+export function buildDailyEmbedUrl(
+  roomUrl: string,
+  userName: string,
+  isOwner: boolean,
+  meetingToken?: string
+): string {
   const url = new URL(roomUrl);
-  url.searchParams.set('userName', userName.slice(0, 40));
+  const name = (userName || 'TikaBoom').slice(0, 40);
+  url.searchParams.set('userName', name);
+  if (meetingToken) {
+    url.searchParams.set('t', meetingToken);
+  }
   if (isOwner) {
-    // Prebuilt: host inicia com câmera
     url.searchParams.set('showLeaveButton', 'false');
   }
   return url.toString();

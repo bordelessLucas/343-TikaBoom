@@ -32,6 +32,8 @@ export interface Post {
   soundTitle?: string;
   soundArtist?: string;
   soundUrl?: string;
+  /** Atribuição exigida (ex.: SoundFreely) */
+  soundCredit?: string;
   likes: number;
   comments: number;
   shares: number;

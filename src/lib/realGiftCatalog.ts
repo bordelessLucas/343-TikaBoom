@@ -29,6 +29,8 @@ export type RealGiftItem = {
   swatch: string;
   /** foto do produto (enviada pelo admin); sem foto usa emoji + cor */
   imageUrl?: string | null;
+  /** vídeo do efeito na live (opcional); sem vídeo o app anima o ícone */
+  videoUrl?: string | null;
 };
 
 export const REAL_GIFT_CATEGORIES: RealGiftCategory[] = [

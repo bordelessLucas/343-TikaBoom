@@ -25,6 +25,7 @@ export type ScreenName =
   | "MyProfile"
   | "Chat"
   | "Live"
+  | "Cameras"
   | "Search"
   | "Friends"
   | "Settings"

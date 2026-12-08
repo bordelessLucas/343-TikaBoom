@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   View,
   Text,
+  TextInput,
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
@@ -16,7 +17,11 @@ import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useNavigation } from '../../routes/NavigationContext';
 import { livesService, LiveSession } from '../../services/livesService';
-import { LiveRoomWebView } from '../../components/LiveRoom/LiveRoomWebView';
+import {
+  NativeDailyCall,
+  type NativeDailyCallHandle,
+  type LiveChatMessage,
+} from '../../components/LiveRoom/NativeDailyCall';
 import { LiveTapOverlay } from '../../components/LiveTap/LiveTapOverlay';
 import { LivePetOverlay } from '../../components/Pet/LivePetOverlay';
 import { petService } from '../../services/petService';
@@ -39,16 +44,22 @@ import {
   type GiftEffectPayload,
 } from '../../components/GiftEffectOverlay/GiftEffectOverlay';
 import { GIFT_VIDEO_GALLERY, resolveGiftEffect } from '../../lib/giftCatalog';
-import { useLiveGiftCatalog } from '../../hooks/useCatalogs';
+import { useLiveGiftCatalog, useRealGiftCatalog } from '../../hooks/useCatalogs';
+import { formatBRL } from '../../lib/realGiftCatalog';
 
 type QuickGift = {
   id: string;
   name: string;
   price: number;
-  imageUri: ImageSourcePropType;
+  imageUri?: ImageSourcePropType;
   /** require() local ou URL do vídeo (presentes cadastrados pelo admin) */
   videoUri?: number | string;
   isRealGift?: boolean;
+  emoji?: string;
+  swatch?: string;
+  /** preço em centavos (presente físico) */
+  priceCents?: number;
+  catalogItemId?: string;
 };
 
 /** Galeria rápida = memória de presentes com vídeo de efeito */
@@ -70,11 +81,17 @@ export const LiveWatch = () => {
   const { navigate } = useNavigation();
   const safe = useSafePad(8, 8);
   const [live, setLive] = useState<LiveSession | null>(null);
-  const [embedUrl, setEmbedUrl] = useState('');
+  const [roomUrl, setRoomUrl] = useState('');
+  const [roomToken, setRoomToken] = useState<string | null>(null);
+  const [publishCam, setPublishCam] = useState(false);
+  const [viewerName, setViewerName] = useState('Viewer');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [giftsOpen, setGiftsOpen] = useState(false);
   const [giftEffect, setGiftEffect] = useState<GiftEffectPayload | null>(null);
+  const [liveChat, setLiveChat] = useState<LiveChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const dailyCallRef = useRef<NativeDailyCallHandle | null>(null);
   const [myGuest, setMyGuest] = useState<LiveGuest | null>(null);
   const [requesting, setRequesting] = useState(false);
   const [joiningAsGuest, setJoiningAsGuest] = useState(false);
@@ -82,6 +99,7 @@ export const LiveWatch = () => {
   const { dialog, showDialog } = useAppDialog();
   // Presentes com vídeo que o admin cadastrou: entram na galeria de todos em tempo real
   const { gifts: remoteGifts } = useLiveGiftCatalog();
+  const { items: realGiftItems } = useRealGiftCatalog();
   const quickGifts = useMemo<QuickGift[]>(
     () => [
       ...QUICK_GIFTS,
@@ -92,9 +110,43 @@ export const LiveWatch = () => {
         imageUri: { uri: g.imageUrl } as ImageSourcePropType,
         videoUri: g.videoUrl,
       })),
+      ...realGiftItems.map((g) => ({
+        id: `real_${g.id}`,
+        name: g.name,
+        price: 0,
+        priceCents: g.priceCents,
+        catalogItemId: g.id,
+        imageUri: g.imageUrl ? ({ uri: g.imageUrl } as ImageSourcePropType) : undefined,
+        videoUri: g.videoUrl || undefined,
+        isRealGift: true,
+        emoji: g.emoji,
+        swatch: g.swatch,
+      })),
     ],
-    [remoteGifts]
+    [remoteGifts, realGiftItems]
   );
+
+  // Efeito após enviar presente físico e voltar da tela RealGifts
+  useEffect(() => {
+    let alive = true;
+    realGiftService.consumeLiveEffect().then((fx) => {
+      if (!alive || !fx) return;
+      setGiftEffect({
+        id: fx.id,
+        name: fx.name,
+        imageUri: fx.imageUri,
+        videoUri: fx.videoUri,
+        emoji: fx.emoji,
+        swatch: fx.swatch,
+        senderName: fx.senderName,
+        targetName: fx.targetName,
+        isRealGift: true,
+      });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [live?.id]);
   const guestPublishRef = useRef(false);
   const joiningRef = useRef(false);
   const top = safe.paddingTop;
@@ -117,7 +169,31 @@ export const LiveWatch = () => {
     auth.currentUser?.email?.split('@')[0] ||
     'Viewer';
 
+  const openRealGifts = async (preferredItemId?: string) => {
+    setGiftsOpen(false);
+    if (!live) return;
+    const isHostKnown = live.hostId && live.hostId !== 'unknown' && live.hostId !== 'daily';
+    await realGiftService.setEntry({
+      recipient: isHostKnown
+        ? {
+            id: live.hostId,
+            name: live.hostDisplayName || live.hostUsername,
+            username: live.hostUsername,
+            photoURL: live.hostPhotoURL,
+            liveId: live.id.startsWith('daily_') || live.id.startsWith('lk_') ? undefined : live.id,
+          }
+        : null,
+      backTo: 'LiveWatch',
+      preferredItemId: preferredItemId || null,
+    });
+    navigate('RealGifts');
+  };
+
   const sendGift = async (gift: QuickGift) => {
+    if (gift.isRealGift) {
+      await openRealGifts(gift.catalogItemId || gift.id.replace(/^real_/, ''));
+      return;
+    }
     if (sendingGiftRef.current) return;
     sendingGiftRef.current = true;
     setGiftsOpen(false);
@@ -166,26 +242,9 @@ export const LiveWatch = () => {
       senderName: auth.currentUser?.displayName || 'Você',
       targetName: live?.hostDisplayName || live?.hostUsername,
       isRealGift: !!gift.isRealGift || !!fromCatalog?.isRealGift,
+      emoji: gift.emoji,
+      swatch: gift.swatch,
     });
-  };
-
-  const openRealGifts = async () => {
-    setGiftsOpen(false);
-    if (!live) return;
-    const isHostKnown = live.hostId && live.hostId !== 'unknown' && live.hostId !== 'daily';
-    await realGiftService.setEntry({
-      recipient: isHostKnown
-        ? {
-            id: live.hostId,
-            name: live.hostDisplayName || live.hostUsername,
-            username: live.hostUsername,
-            photoURL: live.hostPhotoURL,
-            liveId: live.id.startsWith('daily_') || live.id.startsWith('lk_') ? undefined : live.id,
-          }
-        : null,
-      backTo: 'LiveWatch',
-    });
-    navigate('RealGifts');
   };
 
   const upgradeToGuestPublish = useCallback(async (session: LiveSession) => {
@@ -204,7 +263,10 @@ export const LiveWatch = () => {
         provider: session.provider,
         displayName: name,
       });
-      setEmbedUrl(prepared.embedUrl);
+      setViewerName(name);
+      setRoomUrl(prepared.roomUrl);
+      setRoomToken(prepared.token || null);
+      setPublishCam(true);
     } catch (e: any) {
       guestPublishRef.current = false;
       Alert.alert('Participar', e?.message || 'Não foi possível entrar com câmera');
@@ -227,9 +289,12 @@ export const LiveWatch = () => {
         provider: session.provider,
         displayName: name,
       });
-      setEmbedUrl(prepared.embedUrl);
+      setViewerName(name);
+      setRoomUrl(prepared.roomUrl);
+      setRoomToken(prepared.token || null);
+      setPublishCam(false);
     } catch {
-      // mantém embed atual
+      // mantém sala atual
     }
   }, []);
 
@@ -275,7 +340,9 @@ export const LiveWatch = () => {
             likeCount: 0,
             maxGuests: 4,
             startedAt: Date.now(),
-            provider: providerHint || (roomUrlHint?.includes('daily') ? 'daily' : 'livekit'),
+            provider:
+              providerHint ||
+              (roomUrlHint?.includes('daily') ? 'daily' : 'daily'),
           };
         }
 
@@ -284,6 +351,21 @@ export const LiveWatch = () => {
           setError('Esta LIVE já encerrou');
           setLoading(false);
           return;
+        }
+
+        // Sem URL mas com roomName → busca sala Daily
+        if (!session.roomUrl && session.roomName) {
+          try {
+            const { getDailyRoom, isDailyConfigured } = await import(
+              '../../services/dailyService'
+            );
+            if (isDailyConfigured()) {
+              const room = await getDailyRoom(session.roomName);
+              session = { ...session, roomUrl: room.url, provider: 'daily' };
+            }
+          } catch (e) {
+            console.warn('LiveWatch: sala Daily não resolvida', e);
+          }
         }
 
         setLive(session);
@@ -295,10 +377,20 @@ export const LiveWatch = () => {
             provider: session.provider,
             displayName,
           });
-          if (!cancelled) setEmbedUrl(prepared.embedUrl);
+          if (!cancelled) {
+            setViewerName(displayName);
+            setRoomUrl(prepared.roomUrl);
+            setRoomToken(prepared.token || null);
+            setPublishCam(false);
+          }
         } catch (e: any) {
           if (session.roomUrl?.includes('daily.co')) {
-            if (!cancelled) setEmbedUrl(session.roomUrl);
+            if (!cancelled) {
+              setViewerName(displayName);
+              setRoomUrl(session.roomUrl);
+              setRoomToken(null);
+              setPublishCam(false);
+            }
           } else if (!cancelled) {
             setError(e?.message || 'Não foi possível entrar na sala');
           }
@@ -427,15 +519,24 @@ export const LiveWatch = () => {
         </View>
       ) : (
         <>
-          {embedUrl ? (
-            <LiveRoomWebView roomUrl={embedUrl} style={styles.fill} />
+          {roomUrl ? (
+            <NativeDailyCall
+              ref={dailyCallRef}
+              key={`${roomUrl}-${publishCam ? 'pub' : 'view'}-${roomToken || 'anon'}`}
+              roomUrl={roomUrl}
+              token={roomToken}
+              userName={viewerName}
+              publish={publishCam}
+              style={styles.fill}
+              onChatMessage={(msg) => setLiveChat((prev) => [...prev.slice(-40), msg])}
+            />
           ) : (
             <View style={styles.center}>
               <Text style={styles.liveBadge}>AO VIVO</Text>
               <Text style={styles.title}>{live.title}</Text>
               <Text style={styles.sub}>@{live.hostUsername}</Text>
               <Text style={styles.hint}>
-                Configure EXPO_PUBLIC_LIVEKIT_URL + function live-token (ou Daily) para ver o vídeo.
+                Configure EXPO_PUBLIC_DAILY_API_KEY e use o APK nativo (EAS) para ver o vídeo.
               </Text>
             </View>
           )}
@@ -446,7 +547,8 @@ export const LiveWatch = () => {
             liveId={live.id}
             initialTotal={live.likeCount}
             readOnly={live.hostId === auth.currentUser?.uid}
-            surface={guestStatus !== 'approved' && !joiningAsGuest}
+            // surface=false: não cobrir o Join/câmera do Daily Prebuilt (tela preta)
+            surface={false}
             safeTop={top}
             safeBottom={safe.bottom}
             counterTop={top + 52}
@@ -512,6 +614,64 @@ export const LiveWatch = () => {
             </View>
           )}
 
+          <View style={[styles.chatDock, { bottom: safe.bottom + 88 }]} pointerEvents="box-none">
+            <View style={styles.chatList}>
+              {liveChat.slice(-6).map((m) => (
+                <View key={m.id} style={styles.chatRow}>
+                  <Text style={styles.chatFrom}>{m.from}</Text>
+                  <Text style={styles.chatText}>{m.text}</Text>
+                </View>
+              ))}
+            </View>
+            <View style={styles.chatInputRow}>
+              <TextInput
+                style={styles.chatInput}
+                value={chatInput}
+                onChangeText={setChatInput}
+                placeholder="Comentar na LIVE…"
+                placeholderTextColor="rgba(255,255,255,0.45)"
+                returnKeyType="send"
+                onSubmitEditing={() => {
+                  const t = chatInput.trim();
+                  if (!t) return;
+                  if (dailyCallRef.current?.sendChat(t)) {
+                    setLiveChat((prev) => [
+                      ...prev.slice(-40),
+                      {
+                        id: `me_${Date.now()}`,
+                        from: viewerName || 'Você',
+                        text: t,
+                        at: Date.now(),
+                      },
+                    ]);
+                    setChatInput('');
+                  }
+                }}
+              />
+              <TouchableOpacity
+                style={styles.chatSend}
+                onPress={() => {
+                  const t = chatInput.trim();
+                  if (!t) return;
+                  if (dailyCallRef.current?.sendChat(t)) {
+                    setLiveChat((prev) => [
+                      ...prev.slice(-40),
+                      {
+                        id: `me_${Date.now()}`,
+                        from: viewerName || 'Você',
+                        text: t,
+                        at: Date.now(),
+                      },
+                    ]);
+                    setChatInput('');
+                  }
+                }}
+              >
+                <Ionicons name="send" size={16} color="#111" />
+              </TouchableOpacity>
+            </View>
+          </View>
+
           <TouchableOpacity
             style={[styles.giftFab, { bottom: safe.bottom + 24 }]}
             onPress={() => setGiftsOpen(true)}
@@ -534,11 +694,15 @@ export const LiveWatch = () => {
               />
               <View style={styles.modalSheet}>
                 <Text style={styles.modalTitle}>Enviar presente</Text>
-                <TouchableOpacity style={styles.realGiftRow} onPress={openRealGifts} activeOpacity={0.85}>
+                <TouchableOpacity
+                  style={styles.realGiftRow}
+                  onPress={() => openRealGifts()}
+                  activeOpacity={0.85}
+                >
                   <Ionicons name="gift" size={22} color="#111" />
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.realGiftRowTitle}>Presente Real</Text>
-                    <Text style={styles.realGiftRowSub}>Camisa, calça, tênis… entregue na casa</Text>
+                    <Text style={styles.realGiftRowTitle}>Presente físico</Text>
+                    <Text style={styles.realGiftRowSub}>Camisa, calça, tênis… com efeito na live</Text>
                   </View>
                   <Ionicons name="chevron-forward" size={20} color="#111" />
                 </TouchableOpacity>
@@ -554,14 +718,33 @@ export const LiveWatch = () => {
                       onPress={() => sendGift(item)}
                       activeOpacity={0.85}
                     >
-                      <Image source={item.imageUri} style={styles.giftImg} resizeMode="contain" />
+                      {item.imageUri ? (
+                        <Image source={item.imageUri} style={styles.giftImg} resizeMode="contain" />
+                      ) : (
+                        <View
+                          style={[
+                            styles.giftImg,
+                            {
+                              backgroundColor: item.swatch || '#2B2D42',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            },
+                          ]}
+                        >
+                          <Text style={{ fontSize: 36 }}>{item.emoji || '🎁'}</Text>
+                        </View>
+                      )}
                       <Text style={styles.giftName} numberOfLines={1}>
                         {item.name}
                       </Text>
                       {item.isRealGift && (
-                        <Text style={styles.realTag}>Presente Real</Text>
+                        <Text style={styles.realTag}>Físico</Text>
                       )}
-                      <Text style={styles.giftPrice}>{formatCents(coinsToCents(item.price))}</Text>
+                      <Text style={styles.giftPrice}>
+                        {item.isRealGift && item.priceCents != null
+                          ? formatBRL(item.priceCents)
+                          : formatCents(coinsToCents(item.price))}
+                      </Text>
                     </TouchableOpacity>
                   )}
                 />
@@ -718,4 +901,39 @@ const styles = StyleSheet.create({
   },
   realGiftRowTitle: { color: '#111', fontWeight: '800', fontSize: 14 },
   realGiftRowSub: { color: 'rgba(0,0,0,0.65)', fontSize: 11, marginTop: 1 },
+  chatDock: {
+    position: 'absolute',
+    left: 12,
+    right: 72,
+    zIndex: 30,
+  },
+  chatList: { marginBottom: 8, gap: 4 },
+  chatRow: {
+    alignSelf: 'flex-start',
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    maxWidth: '100%',
+  },
+  chatFrom: { color: '#C0F93C', fontSize: 11, fontWeight: '800' },
+  chatText: { color: '#fff', fontSize: 13, fontWeight: '600' },
+  chatInputRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  chatInput: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    color: '#fff',
+    fontSize: 14,
+  },
+  chatSend: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#C0F93C',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

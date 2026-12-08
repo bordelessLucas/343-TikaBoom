@@ -1,8 +1,18 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, KeyboardAvoidingView, Platform, Image, ActivityIndicator } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
+import {
+    View,
+    Text,
+    TextInput,
+    TouchableOpacity,
+    ScrollView,
+    KeyboardAvoidingView,
+    Platform,
+    Image,
+    ActivityIndicator,
+    Alert,
+} from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
-import { useNavigation } from '../../routes/NavigationContext';
+import { useNavigation, type ScreenName } from '../../routes/NavigationContext';
 import { styles } from './Chat.styles';
 import { auth } from '../../lib/supabase';
 import { messagesService, Message } from '../../services/messagesService';
@@ -10,112 +20,130 @@ import { authService } from '../../services/authService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafePad } from '../../hooks/useSafePad';
 
+type OtherUser = { uid: string; username: string; photoURL?: string };
+
 export const Chat = () => {
     const { navigate } = useNavigation();
-    const safe = useSafePad();
+    const safe = useSafePad(10, 10);
     const [messages, setMessages] = useState<Message[]>([]);
     const [newMessage, setNewMessage] = useState('');
     const [chatId, setChatId] = useState<string | null>(null);
-    const [otherUser, setOtherUser] = useState<{ uid: string; username: string; photoURL?: string } | null>(null);
+    const [otherUser, setOtherUser] = useState<OtherUser | null>(null);
+    const [returnScreen, setReturnScreen] = useState<ScreenName>('Messages');
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState('');
     const [sending, setSending] = useState(false);
     const scrollViewRef = useRef<ScrollView>(null);
     const unsubscribeRef = useRef<(() => void) | null>(null);
 
     useEffect(() => {
         loadChat();
-        
         return () => {
-            if (unsubscribeRef.current) {
-                unsubscribeRef.current();
-            }
+            unsubscribeRef.current?.();
         };
     }, []);
 
     useEffect(() => {
-        scrollViewRef.current?.scrollToEnd({ animated: true });
+        if (messages.length === 0) return;
+        const t = setTimeout(() => {
+            scrollViewRef.current?.scrollToEnd({ animated: true });
+        }, 60);
+        return () => clearTimeout(t);
     }, [messages]);
+
+    const goBack = () => {
+        navigate(returnScreen || 'Messages');
+    };
 
     const loadChat = async () => {
         try {
             setLoading(true);
+            setLoadError('');
             const user = auth.currentUser;
             if (!user) {
                 navigate('Login');
                 return;
             }
 
-            // Buscar chatId e otherUser do AsyncStorage
-            const savedChatId = await AsyncStorage.getItem('currentChatId');
-            const savedOtherUser = await AsyncStorage.getItem('currentChatOtherUser');
-            
-            if (savedChatId && savedOtherUser) {
-                setChatId(savedChatId);
-                setOtherUser(JSON.parse(savedOtherUser));
-                
-                // Carregar mensagens
-                const chatMessages = await messagesService.getChatMessages(savedChatId);
-                setMessages(chatMessages);
-                
-                // Marcar como lidas (com tratamento de erro)
-                try {
-                    await messagesService.markMessagesAsRead(savedChatId, user.uid);
-                } catch (markReadError: any) {
-                    console.warn('⚠️ Erro ao marcar mensagens como lidas:', markReadError.message);
-                    // Não bloquear o carregamento do chat se falhar
-                }
-                
-                // Escutar novas mensagens em tempo real
-                unsubscribeRef.current = messagesService.subscribeToMessages(savedChatId, (newMessages) => {
-                    setMessages(newMessages);
-                    // Marcar como lidas quando receber novas mensagens (com tratamento de erro)
-                    messagesService.markMessagesAsRead(savedChatId, user.uid).catch((err) => {
-                        console.warn('⚠️ Erro ao marcar mensagens como lidas:', err);
-                    });
-                });
-            } else {
-                // Se não houver chat, criar um novo (para desenvolvimento)
-                console.log('Nenhum chat encontrado');
+            const [savedChatId, savedOtherUser, savedReturn] = await AsyncStorage.multiGet([
+                'currentChatId',
+                'currentChatOtherUser',
+                'chatReturnScreen',
+            ]);
+
+            const id = savedChatId[1];
+            const otherRaw = savedOtherUser[1];
+            const back = (savedReturn[1] as ScreenName) || 'Messages';
+            setReturnScreen(back === 'Profile' || back === 'Friends' ? back : 'Messages');
+
+            if (!id || !otherRaw) {
+                setLoadError('Nenhuma conversa selecionada.');
+                return;
             }
+
+            let other: OtherUser;
+            try {
+                other = JSON.parse(otherRaw);
+            } catch {
+                setLoadError('Dados da conversa inválidos. Volte e abra de novo.');
+                return;
+            }
+
+            // Repara membership se o chat existia sem o usuário nos participants
+            await messagesService.getOrCreateChat(user.uid, other.uid);
+
+            setChatId(id);
+            setOtherUser(other);
+
+            const chatMessages = await messagesService.getChatMessages(id);
+            setMessages(chatMessages);
+
+            messagesService.markMessagesAsRead(id, user.uid).catch(() => {});
+
+            unsubscribeRef.current?.();
+            unsubscribeRef.current = messagesService.subscribeToMessages(id, (newMessages) => {
+                setMessages(newMessages);
+                messagesService.markMessagesAsRead(id, user.uid).catch(() => {});
+            });
         } catch (error: any) {
             console.error('❌ Erro ao carregar chat:', error);
-            console.error('   Código:', error.code);
-            console.error('   Mensagem:', error.message);
-            
-            // Se for erro de permissão relacionado a participants, mostrar mensagem mais clara
-            if (error.message?.includes("right operand of 'in' is not an object") || 
-                error.message?.includes('participants')) {
-                console.error('💡 Erro relacionado a participants. Verifique se o chat foi criado corretamente.');
-            }
+            setLoadError(error?.message || 'Não foi possível carregar a conversa');
         } finally {
             setLoading(false);
         }
     };
 
     const handleSendMessage = async () => {
-        if (!newMessage.trim() || !chatId) return;
+        if (!newMessage.trim() || !chatId || sending) return;
 
         const user = auth.currentUser;
         if (!user) return;
 
+        const text = newMessage.trim();
+        setNewMessage('');
+
         try {
             setSending(true);
-            const userProfile = await authService.getUserProfile(user.uid);
+            let userProfile = await authService.getUserProfile(user.uid);
             if (!userProfile) {
-                throw new Error('Perfil não encontrado');
+                await authService.ensureUserProfile(user.uid, user.email || '', user.displayName);
+                userProfile = await authService.getUserProfile(user.uid);
+            }
+            if (!userProfile) {
+                throw new Error('Perfil não encontrado. Faça login de novo.');
             }
 
             await messagesService.sendMessage(
                 chatId,
                 user.uid,
-                newMessage.trim(),
+                text,
                 userProfile.username,
                 userProfile.photoURL
             );
-
-            setNewMessage('');
         } catch (error: any) {
             console.error('Erro ao enviar mensagem:', error);
+            setNewMessage(text);
+            Alert.alert('Mensagem', error?.message || 'Não foi possível enviar');
         } finally {
             setSending(false);
         }
@@ -129,29 +157,35 @@ export const Chat = () => {
     const renderMessage = (message: Message) => {
         const user = auth.currentUser;
         const isMe = message.senderId === user?.uid;
-        
+
         return (
             <View
                 key={message.id}
                 style={[
                     styles.messageContainer,
-                    isMe ? styles.messageContainerMe : styles.messageContainerOther
+                    isMe ? styles.messageContainerMe : styles.messageContainerOther,
                 ]}
             >
-                <View style={[
-                    styles.messageBubble,
-                    isMe ? styles.messageBubbleMe : styles.messageBubbleOther
-                ]}>
-                    <Text style={[
-                        styles.messageText,
-                        isMe ? styles.messageTextMe : styles.messageTextOther
-                    ]}>
+                <View
+                    style={[
+                        styles.messageBubble,
+                        isMe ? styles.messageBubbleMe : styles.messageBubbleOther,
+                    ]}
+                >
+                    <Text
+                        style={[
+                            styles.messageText,
+                            isMe ? styles.messageTextMe : styles.messageTextOther,
+                        ]}
+                    >
                         {message.text}
                     </Text>
-                    <Text style={[
-                        styles.messageTime,
-                        isMe ? styles.messageTimeMe : styles.messageTimeOther
-                    ]}>
+                    <Text
+                        style={[
+                            styles.messageTime,
+                            isMe ? styles.messageTimeMe : styles.messageTimeOther,
+                        ]}
+                    >
                         {formatTime(message.createdAt)}
                     </Text>
                 </View>
@@ -161,75 +195,81 @@ export const Chat = () => {
 
     if (loading) {
         return (
-            <LinearGradient colors={['#28002b', '#1a1a2e', '#0a0a1a']} style={styles.container}>
-                <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-                    <ActivityIndicator size="large" color="#FFFFFF" />
+            <View style={styles.container}>
+                <View style={styles.centerState}>
+                    <ActivityIndicator size="large" color="#C0F93C" />
                 </View>
-            </LinearGradient>
+            </View>
         );
     }
 
-    if (!chatId || !otherUser) {
+    if (!chatId || !otherUser || loadError) {
         return (
-            <LinearGradient colors={['#28002b', '#1a1a2e', '#0a0a1a']} style={styles.container}>
+            <View style={styles.container}>
                 <View style={[styles.header, { paddingTop: safe.paddingTop }]}>
-                    <TouchableOpacity onPress={() => navigate('Messages')} style={styles.backButton}>
-                        <MaterialIcons name="arrow-back" size={24} color="#FFFFFF" />
+                    <TouchableOpacity onPress={goBack} style={styles.backButton}>
+                        <MaterialIcons name="arrow-back" size={22} color="#FFFFFF" />
                     </TouchableOpacity>
                     <Text style={styles.headerTitle}>Chat</Text>
                 </View>
-                <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20 }}>
-                    <Text style={{ color: '#FFFFFF', fontSize: 16, textAlign: 'center' }}>
-                        Nenhum chat selecionado
+                <View style={styles.centerState}>
+                    <MaterialIcons name="chat-bubble-outline" size={40} color="rgba(255,255,255,0.35)" />
+                    <Text style={styles.centerStateText}>
+                        {loadError || 'Nenhuma conversa selecionada'}
                     </Text>
+                    <TouchableOpacity style={styles.retryBtn} onPress={loadChat}>
+                        <Text style={styles.retryBtnText}>Tentar de novo</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={goBack}>
+                        <Text style={[styles.centerStateText, { color: '#C0F93C' }]}>Voltar</Text>
+                    </TouchableOpacity>
                 </View>
-            </LinearGradient>
+            </View>
         );
     }
 
     return (
-        <LinearGradient
-            colors={['#28002b', '#1a1a2e', '#0a0a1a']}
-            style={styles.container}
-        >
+        <View style={styles.container}>
             <KeyboardAvoidingView
-                behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-                keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}
+                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                keyboardVerticalOffset={Platform.OS === 'ios' ? 4 : 0}
                 style={styles.keyboardView}
             >
-                {/* Header */}
                 <View style={[styles.header, { paddingTop: safe.paddingTop }]}>
-                    <TouchableOpacity onPress={() => navigate('Messages')} style={styles.backButton}>
-                        <MaterialIcons name="arrow-back" size={24} color="#FFFFFF" />
+                    <TouchableOpacity onPress={goBack} style={styles.backButton}>
+                        <MaterialIcons name="arrow-back" size={22} color="#FFFFFF" />
                     </TouchableOpacity>
                     <View style={styles.headerInfo}>
                         {otherUser.photoURL ? (
                             <Image source={{ uri: otherUser.photoURL }} style={styles.headerAvatar} />
                         ) : (
                             <View style={styles.headerAvatarPlaceholder}>
-                                <MaterialIcons name="person" size={20} color="rgba(255,255,255,0.5)" />
+                                <Text style={{ color: '#C0F93C', fontWeight: '800', fontSize: 16 }}>
+                                    {(otherUser.username || 'U')[0].toUpperCase()}
+                                </Text>
                             </View>
                         )}
-                        <View>
-                            <Text style={styles.headerUsername}>@{otherUser.username}</Text>
-                            <Text style={styles.headerStatus}>online</Text>
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                            <Text style={styles.headerUsername} numberOfLines={1}>
+                                @{otherUser.username}
+                            </Text>
+                            <Text style={styles.headerStatus}>conversa</Text>
                         </View>
                     </View>
-                    <TouchableOpacity style={styles.headerIcon}>
-                        <MaterialIcons name="more-vert" size={24} color="#FFFFFF" />
-                    </TouchableOpacity>
                 </View>
 
-                {/* Messages */}
                 <ScrollView
                     ref={scrollViewRef}
                     style={styles.messagesList}
                     contentContainerStyle={styles.messagesContent}
+                    keyboardShouldPersistTaps="handled"
                 >
                     {messages.length === 0 ? (
-                        <View style={{ padding: 20, alignItems: 'center' }}>
-                            <Text style={{ color: 'rgba(255,255,255,0.5)', fontSize: 14 }}>
-                                Nenhuma mensagem ainda. Comece a conversa!
+                        <View style={styles.emptyWrap}>
+                            <MaterialIcons name="forum" size={36} color="rgba(192,249,60,0.45)" />
+                            <Text style={styles.emptyTitle}>Comece a conversa</Text>
+                            <Text style={styles.emptyText}>
+                                Mande a primeira mensagem para @{otherUser.username}
                             </Text>
                         </View>
                     ) : (
@@ -237,41 +277,36 @@ export const Chat = () => {
                     )}
                 </ScrollView>
 
-                {/* Input */}
-                <View style={styles.inputContainer}>
+                <View style={[styles.inputContainer, { paddingBottom: safe.paddingBottom }]}>
                     <View style={styles.inputWrapper}>
                         <TextInput
                             style={styles.input}
-                            placeholder="Digite uma mensagem..."
-                            placeholderTextColor="#999"
+                            placeholder="Mensagem..."
+                            placeholderTextColor="rgba(255,255,255,0.35)"
                             value={newMessage}
                             onChangeText={setNewMessage}
                             multiline
                             maxLength={500}
                             editable={!sending}
                         />
-                        <View style={styles.inputIcons}>
-                            <TouchableOpacity style={styles.iconButton}>
-                                <MaterialIcons name="image" size={24} color="#FFFFFF" />
-                            </TouchableOpacity>
-                            <TouchableOpacity style={styles.iconButton}>
-                                <MaterialIcons name="emoji-emotions" size={24} color="#FFFFFF" />
-                            </TouchableOpacity>
-                        </View>
                     </View>
                     <TouchableOpacity
-                        style={[styles.sendButton, (!newMessage.trim() || sending) && styles.sendButtonDisabled]}
+                        style={[
+                            styles.sendButton,
+                            (!newMessage.trim() || sending) && styles.sendButtonDisabled,
+                        ]}
                         onPress={handleSendMessage}
                         disabled={!newMessage.trim() || sending}
+                        accessibilityLabel="Enviar mensagem"
                     >
                         {sending ? (
                             <ActivityIndicator size="small" color="#111111" />
                         ) : (
-                            <MaterialIcons name="send" size={24} color="#111111" />
+                            <MaterialIcons name="send" size={22} color="#111111" />
                         )}
                     </TouchableOpacity>
                 </View>
             </KeyboardAvoidingView>
-        </LinearGradient>
+        </View>
     );
 };

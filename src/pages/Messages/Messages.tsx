@@ -132,12 +132,18 @@ export const Messages = () => {
 
     const handleChatPress = async (chat: ChatWithUser) => {
         try {
-            // Salvar chatId no AsyncStorage para o Chat acessar
-            await AsyncStorage.setItem('currentChatId', chat.id);
-            await AsyncStorage.setItem('currentChatOtherUser', JSON.stringify(chat.otherUser));
-            navigate('Chat' as any);
+            await AsyncStorage.multiSet([
+                ['currentChatId', chat.id],
+                [
+                    'currentChatOtherUser',
+                    JSON.stringify(chat.otherUser || { uid: '', username: 'usuario' }),
+                ],
+                ['chatReturnScreen', 'Messages'],
+            ]);
+            navigate('Chat');
         } catch (error) {
             console.error('Erro ao abrir chat:', error);
+            Alert.alert('Erro', 'Não foi possível abrir a conversa');
         }
     };
 
@@ -149,22 +155,31 @@ export const Messages = () => {
                 return;
             }
 
-            // Criar ou obter chat
-            const chatId = await messagesService.getOrCreateChat(currentUser.uid, user.uid);
-            
-            // Salvar informações do chat
-            await AsyncStorage.setItem('currentChatId', chatId);
-            await AsyncStorage.setItem('currentChatOtherUser', JSON.stringify({
-                uid: user.uid,
-                username: user.username,
-                photoURL: user.photoURL,
-            }));
+            await authService.ensureUserProfile(
+                currentUser.uid,
+                currentUser.email || '',
+                currentUser.displayName
+            );
 
-            // Recarregar chats e usuários seguidos
+            const chatId = await messagesService.getOrCreateChat(currentUser.uid, user.uid);
+
+            await AsyncStorage.multiSet([
+                ['currentChatId', chatId],
+                [
+                    'currentChatOtherUser',
+                    JSON.stringify({
+                        uid: user.uid,
+                        username: user.username,
+                        photoURL: user.photoURL,
+                    }),
+                ],
+                ['chatReturnScreen', 'Messages'],
+            ]);
+
             await loadChats();
             await loadFollowingUsers();
-            
-            navigate('Chat' as any);
+
+            navigate('Chat');
         } catch (error: any) {
             Alert.alert('Erro', error.message || 'Não foi possível iniciar o chat');
         }
@@ -172,7 +187,7 @@ export const Messages = () => {
 
     return (
         <LinearGradient
-            colors={['#28002b', '#1a1a2e', '#0a0a1a']}
+            colors={['#0a0a12', '#12121c', '#0a0a1a']}
             style={styles.container}
         >
             <View style={[styles.header, { paddingTop: safe.paddingTop }]}>
