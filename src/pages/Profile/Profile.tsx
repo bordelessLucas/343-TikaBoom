@@ -26,6 +26,7 @@ export const Profile = () => {
     const [userPosts, setUserPosts] = useState<Post[]>([]);
     const [loading, setLoading] = useState(true);
     const [isFollowing, setIsFollowing] = useState(false);
+    const [isFollowedBy, setIsFollowedBy] = useState(false);
     const [isCurrentUser, setIsCurrentUser] = useState(false);
     const [modalVisible, setModalVisible] = useState(false);
     const [modalType, setModalType] = useState<'followers' | 'following'>('followers');
@@ -81,9 +82,18 @@ export const Profile = () => {
 
             setProfileData(profile);
 
-            usersService.isFollowing(currentUser.uid, viewingUserId)
-                .then(setIsFollowing)
-                .catch(() => setIsFollowing(false));
+            Promise.all([
+                usersService.isFollowing(currentUser.uid, viewingUserId),
+                usersService.isFollowing(viewingUserId, currentUser.uid),
+            ])
+                .then(([following, followedBy]) => {
+                    setIsFollowing(following);
+                    setIsFollowedBy(followedBy);
+                })
+                .catch(() => {
+                    setIsFollowing(false);
+                    setIsFollowedBy(false);
+                });
 
             postsService.getUserPosts(viewingUserId, false)
                 .then(setUserPosts)
@@ -300,7 +310,7 @@ export const Profile = () => {
                             onPress={handleFollow}
                         >
                             <Text style={[styles.followButtonText, isFollowing && styles.followingButtonText]}>
-                                {isFollowing ? 'Seguindo' : 'Seguir'}
+                                {isFollowing ? 'Seguindo' : isFollowedBy ? 'Seguir de volta' : 'Seguir'}
                             </Text>
                         </TouchableOpacity>
                         

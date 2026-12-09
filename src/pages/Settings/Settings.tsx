@@ -10,6 +10,8 @@ import { realGiftService } from '../../services/realGiftService';
 import { adminService } from '../../services/adminService';
 import { useAppDialog } from '../../components/AppDialog/AppDialog';
 import { useToast } from '../../components/ActionToast/ActionToast';
+import { pushNotificationsService } from '../../services/pushNotificationsService';
+import { notificationsService } from '../../services/notificationsService';
 import { styles } from './Settings.styles';
 import { useSafePad } from '../../hooks/useSafePad';
 
@@ -74,6 +76,36 @@ export const Settings = () => {
     }
     setPrefs(next);
     await AsyncStorage.setItem(PREFS_KEY, JSON.stringify(next));
+  };
+
+  const handleTestPush = async () => {
+    if (!prefs.notificationsEnabled || !prefs.pushNotifications) {
+      toast.show('Ative as notificações e o Push para testar o aviso.', 'error');
+      return;
+    }
+    try {
+      const registration = await pushNotificationsService.registerCurrentDevice();
+      if (!registration.token) {
+        toast.show(registration.reason || 'Não foi possível registrar este aparelho.', 'error');
+        return;
+      }
+      const user = auth.currentUser;
+      if (!user) return;
+      const profile = await authService.getUserProfile(user.uid);
+      const notificationId = await notificationsService.createNotification({
+        userId: user.uid,
+        type: 'message',
+        actorId: user.uid,
+        actorUsername: profile?.username || 'TikaBoom',
+        actorPhotoURL: profile?.photoURL,
+        messageText: 'Esta é uma mensagem de teste do push externo.',
+        read: false,
+      }, { sendPush: false });
+      await notificationsService.deliverPush(notificationId);
+      toast.show('Push de teste enviado. Bloqueie o celular ou deixe o app em segundo plano para conferir.', 'ok');
+    } catch (error: any) {
+      toast.show(error?.message || 'Não foi possível enviar o push de teste.', 'error');
+    }
   };
 
   const handleLogout = () => {
@@ -341,6 +373,12 @@ export const Settings = () => {
               />
             </>
           )}
+          <SettingItem
+            icon="notifications-active"
+            title="Testar push externo"
+            subtitle="Envia uma notificação real para este aparelho"
+            onPress={handleTestPush}
+          />
         </SettingSection>
 
         <SettingSection title="Privacidade">

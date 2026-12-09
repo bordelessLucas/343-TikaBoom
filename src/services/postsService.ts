@@ -72,6 +72,33 @@ export const postsService = {
       .single();
 
     if (error) throw new Error(error.message);
+
+    try {
+      const { data: followers } = await supabase
+        .from('follows')
+        .select('follower_id')
+        .eq('following_id', postData.authorId);
+      const recipientIds = (followers || []).map((row) => row.follower_id).filter(Boolean);
+      if (recipientIds.length) {
+        const { notificationsService } = await import('./notificationsService');
+        await Promise.all(
+          recipientIds.map((userId) =>
+            notificationsService.createNotification({
+              userId,
+              type: 'post',
+              actorId: postData.authorId,
+              actorUsername: postData.authorUsername,
+              actorPhotoURL: postData.authorPhotoURL,
+              postId: data.id,
+              postTitle: postData.title,
+              read: false,
+            })
+          )
+        );
+      }
+    } catch (notificationError) {
+      console.warn('Não foi possível avisar seguidores sobre o post:', notificationError);
+    }
     return data.id;
   },
 
@@ -298,7 +325,7 @@ export const postsService = {
     return { saved: !existing, saves: post?.saves ?? 0 };
   },
 
-  async sharePost(postId: string): Promise<void> {
+  async sharePost(postId: string, actorId: string): Promise<void> {
     const { data } = await supabase.from('posts').select('shares').eq('id', postId).single();
     if (!data) return;
     const { error } = await supabase
@@ -306,6 +333,29 @@ export const postsService = {
       .update({ shares: (data.shares || 0) + 1, updated_at: new Date().toISOString() })
       .eq('id', postId);
     if (error) throw new Error(error.message);
+
+    try {
+      const post = await this.getPost(postId);
+      if (post && post.authorId !== actorId) {
+        const { authService } = await import('./authService');
+        const { notificationsService } = await import('./notificationsService');
+        const actor = await authService.getUserProfile(actorId);
+        if (actor) {
+          await notificationsService.createNotification({
+            userId: post.authorId,
+            type: 'share',
+            actorId,
+            actorUsername: actor.username,
+            actorPhotoURL: actor.photoURL,
+            postId,
+            postTitle: post.title,
+            read: false,
+          });
+        }
+      }
+    } catch (notificationError) {
+      console.warn('Não foi possível criar notificação de compartilhamento:', notificationError);
+    }
   },
 
   async addComment(

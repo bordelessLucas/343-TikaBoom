@@ -59,7 +59,7 @@ export const Notifications = () => {
                 // Navegar para o perfil do usuário que seguiu
                 await AsyncStorage.setItem('viewingUserId', notification.actorId);
                 navigate('Profile');
-            } else if (notification.type === 'like' || notification.type === 'comment') {
+            } else if (notification.type === 'like' || notification.type === 'comment' || notification.type === 'post' || notification.type === 'share') {
                 // Navegar para o post
                 if (notification.postId) {
                     await AsyncStorage.setItem('viewingPostId', notification.postId);
@@ -79,6 +79,12 @@ export const Notifications = () => {
                 return 'favorite';
             case 'comment':
                 return 'comment';
+            case 'message':
+                return 'mail';
+            case 'post':
+                return 'videocam';
+            case 'share':
+                return 'share';
             default:
                 return 'notifications';
         }
@@ -92,6 +98,12 @@ export const Notifications = () => {
                 return '#FF6B6B';
             case 'comment':
                 return '#FFD700';
+            case 'message':
+                return '#A78BFA';
+            case 'post':
+                return '#C0F93C';
+            case 'share':
+                return '#F59E0B';
             default:
                 return '#FFFFFF';
         }
@@ -129,6 +141,12 @@ export const Notifications = () => {
                             return 'curtiu seu vídeo';
                         case 'comment':
                             return 'comentou no seu vídeo';
+                        case 'message':
+                            return 'enviou uma mensagem para você';
+                        case 'post':
+                            return 'publicou um novo vídeo';
+                        case 'share':
+                            return 'compartilhou seu vídeo';
                         default:
                             return '';
                     }
@@ -174,6 +192,11 @@ export const Notifications = () => {
                             {notification.commentText && (
                                 <Text style={styles.notificationComment}>
                                     "{notification.commentText}"
+                                </Text>
+                            )}
+                            {notification.messageText && (
+                                <Text style={styles.notificationComment}>
+                                    "{notification.messageText}"
                                 </Text>
                             )}
                         </View>

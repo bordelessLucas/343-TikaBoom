@@ -6,8 +6,9 @@ export type { Notification };
 
 export const notificationsService = {
   async createNotification(
-    notification: Omit<Notification, 'id' | 'createdAt'>
-  ): Promise<void> {
+    notification: Omit<Notification, 'id' | 'createdAt'>,
+    options: { sendPush?: boolean } = {}
+  ): Promise<string> {
     try {
       const payload: Record<string, unknown> = {
         user_id: notification.userId,
@@ -23,13 +24,37 @@ export const notificationsService = {
       if (notification.postId) payload.post_id = notification.postId;
       if (notification.postTitle) payload.post_title = notification.postTitle;
       if (notification.commentText) payload.comment_text = notification.commentText;
+      if (notification.messageText) payload.message_text = notification.messageText;
 
-      const { error } = await supabase.from('notifications').insert(payload);
+      const { data, error } = await supabase
+        .from('notifications')
+        .insert(payload)
+        .select('id')
+        .single();
       if (error) throw error;
+
+      // A Edge Function busca os tokens do destinatário e envia ao Expo.
+      // A falha de push não invalida a notificação já salva no aplicativo.
+      if (data?.id) {
+        if (options.sendPush !== false) {
+          this.deliverPush(data.id).catch((pushError) =>
+            console.warn('Push externo não enviado:', pushError)
+          );
+        }
+        return data.id;
+      }
+      throw new Error('Não foi possível identificar a notificação criada.');
     } catch (error: any) {
       console.error('Erro ao criar notificação:', error);
       throw new Error(error.message || 'Erro ao criar notificação');
     }
+  },
+
+  async deliverPush(notificationId: string): Promise<void> {
+    const { error } = await supabase.functions.invoke('send-push-notification', {
+      body: { notificationId },
+    });
+    if (error) throw new Error(error.message || 'Não foi possível enviar o push externo.');
   },
 
   async getUserNotifications(userId: string, limitCount: number = 50): Promise<Notification[]> {
@@ -77,5 +102,28 @@ export const notificationsService = {
     } catch {
       return 0;
     }
+  },
+
+  subscribeToUserNotifications(
+    userId: string,
+    callback: (notification: Notification) => void
+  ): () => void {
+    const channel = supabase
+      .channel(`notifications:push:${userId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'notifications',
+          filter: `user_id=eq.${userId}`,
+        },
+        (payload) => callback(mapNotification(payload.new))
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   },
 };

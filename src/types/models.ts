@@ -180,13 +180,14 @@ export interface LiveGuest {
 export interface Notification {
   id: string;
   userId: string;
-  type: 'follow' | 'like' | 'comment';
+  type: 'follow' | 'like' | 'comment' | 'share' | 'post' | 'message';
   actorId: string;
   actorUsername: string;
   actorPhotoURL?: string;
   postId?: string;
   postTitle?: string;
   commentText?: string;
+  messageText?: string;
   read: boolean;
   createdAt: number;
 }

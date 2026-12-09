@@ -60,6 +60,7 @@ import { petService } from '../../services/petService';
 import type { LivePetSnapshot } from '../../types/models';
 import { styles } from './CreateVideo.styles';
 import { useSafePad } from '../../hooks/useSafePad';
+import { KeyboardAvoid } from '../../components/KeyboardAvoid/KeyboardAvoid';
 import { SoundPicker } from '../../components/SoundPicker/SoundPicker';
 import type { SoundTrack } from '../../lib/soundCatalog';
 import { createTrackPlayer, type TrackPlayer } from '../../services/soundService';
@@ -1245,7 +1246,7 @@ export const CreateVideo = () => {
         }
 
         return (
-            <View style={styles.liveContainer}>
+            <KeyboardAvoid style={styles.liveContainer} scroll={false}>
                 <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
 
                 {/* Preview: câmera nativa. No ar: Daily RN SDK (WebRTC nativo no app). */}
@@ -1663,7 +1664,7 @@ export const CreateVideo = () => {
                         )}
                     </View>
                 </View>
-            </View>
+            </KeyboardAvoid>
         );
     };
 

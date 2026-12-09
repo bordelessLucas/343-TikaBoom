@@ -5,6 +5,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { KeyboardAvoid } from '../KeyboardAvoid/KeyboardAvoid';
 import { styles } from './BattleItem.styles';
 import {
     GiftEffectOverlay,
@@ -372,7 +373,7 @@ export const BattleItem = ({
     }, [chatMessages.length]);
 
     return (
-        <View style={styles.container}>
+        <KeyboardAvoid style={styles.container} scroll={false}>
             {/* Left Video */}
             <View style={styles.videoWrapper}>
                 <View style={styles.frameInner}>
@@ -680,7 +681,7 @@ export const BattleItem = ({
                 onFinished={() => setGiftEffect(null)}
             />
             {dialog}
-        </View>
+        </KeyboardAvoid>
     );
 };
 

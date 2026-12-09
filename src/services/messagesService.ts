@@ -134,6 +134,21 @@ export const messagesService = {
         .update({ unread_count: (other.unread_count || 0) + 1 })
         .eq('chat_id', chatId)
         .eq('user_id', other.user_id);
+
+      try {
+        const { notificationsService } = await import('./notificationsService');
+        await notificationsService.createNotification({
+          userId: other.user_id,
+          type: 'message',
+          actorId: senderId,
+          actorUsername: senderUsername || 'user',
+          actorPhotoURL: senderPhotoURL,
+          messageText: trimmed,
+          read: false,
+        });
+      } catch (notificationError) {
+        console.warn('Não foi possível criar notificação de mensagem:', notificationError);
+      }
     }
 
     return data.id;

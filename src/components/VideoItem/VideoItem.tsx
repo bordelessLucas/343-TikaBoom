@@ -320,7 +320,12 @@ function VideoItemComponent({
     const handleShare = async () => {
         if (postId) {
             try {
-                await postsService.sharePost(postId);
+                const user = auth.currentUser;
+                if (!user) {
+                    Alert.alert('Login necessário', 'Você precisa estar logado para compartilhar posts');
+                    return;
+                }
+                await postsService.sharePost(postId, user.uid);
                 setShareVisible(true);
             } catch {
                 Alert.alert('Erro', 'Não foi possível compartilhar');

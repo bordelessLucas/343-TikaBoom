@@ -39,6 +39,7 @@ import { useAppDialog } from '../../components/AppDialog/AppDialog';
 import type { LiveGuest, LiveGuestStatus, LivePetSnapshot } from '../../types/models';
 import { auth } from '../../lib/supabase';
 import { useSafePad } from '../../hooks/useSafePad';
+import { KeyboardAvoid } from '../../components/KeyboardAvoid/KeyboardAvoid';
 import {
   GiftEffectOverlay,
   type GiftEffectPayload,
@@ -518,7 +519,7 @@ export const LiveWatch = () => {
           </TouchableOpacity>
         </View>
       ) : (
-        <>
+        <KeyboardAvoid scroll={false}>
           {roomUrl ? (
             <NativeDailyCall
               ref={dailyCallRef}
@@ -753,7 +754,7 @@ export const LiveWatch = () => {
           </Modal>
 
           <GiftEffectOverlay gift={giftEffect} onFinished={() => setGiftEffect(null)} />
-        </>
+        </KeyboardAvoid>
       )}
       {dialog}
     </View>

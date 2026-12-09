@@ -147,6 +147,7 @@ export function mapNotification(row: any): Notification {
     postId: row.post_id ?? undefined,
     postTitle: row.post_title ?? undefined,
     commentText: row.comment_text ?? undefined,
+    messageText: row.message_text ?? undefined,
     read: !!row.read,
     createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
   };

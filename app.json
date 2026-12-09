@@ -23,6 +23,7 @@
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",
+        "android.permission.POST_NOTIFICATIONS",
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.READ_MEDIA_IMAGES",
         "android.permission.READ_MEDIA_VIDEO"
@@ -35,6 +36,7 @@
       "expo-font",
       "expo-video",
       "expo-audio",
+      "expo-notifications",
       "expo-web-browser",
       [
         "expo-camera",
