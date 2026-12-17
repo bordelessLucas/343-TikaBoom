@@ -5,15 +5,18 @@ import { Router } from "./src/routes/Router";
 import { ActionToastProvider } from "./src/components/ActionToast/ActionToast";
 import { InAppNotificationPush } from "./src/components/InAppNotificationPush/InAppNotificationPush";
 import { PushRegistration } from "./src/components/PushRegistration/PushRegistration";
+import { ProfileCompletionGate } from "./src/components/ProfileCompletionGate/ProfileCompletionGate";
 
 function App() {
   return (
     <SafeAreaProvider>
       <ActionToastProvider>
         <NavigationProvider>
-          <Router />
-          <InAppNotificationPush />
-          <PushRegistration />
+          <ProfileCompletionGate>
+            <Router />
+            <InAppNotificationPush />
+            <PushRegistration />
+          </ProfileCompletionGate>
         </NavigationProvider>
       </ActionToastProvider>
     </SafeAreaProvider>

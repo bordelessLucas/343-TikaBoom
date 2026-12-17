@@ -55,6 +55,45 @@ export function isValidPhone(v: string): boolean {
   return false;
 }
 
+/* ------------------------------ Data nasc. --------------------------------- */
+
+/** Máscara DD/MM/AAAA enquanto digita. */
+export function formatBirthDate(v: string): string {
+  const d = onlyDigits(v).slice(0, 8);
+  if (d.length <= 2) return d;
+  if (d.length <= 4) return `${d.slice(0, 2)}/${d.slice(2)}`;
+  return `${d.slice(0, 2)}/${d.slice(2, 4)}/${d.slice(4)}`;
+}
+
+/** Converte DD/MM/AAAA → YYYY-MM-DD (ISO) ou null se inválida. */
+export function parseBirthDateBr(v: string): string | null {
+  const d = onlyDigits(v);
+  if (d.length !== 8) return null;
+  const day = Number(d.slice(0, 2));
+  const month = Number(d.slice(2, 4));
+  const year = Number(d.slice(4, 8));
+  if (month < 1 || month > 12 || day < 1 || day > 31 || year < 1900) return null;
+  const dt = new Date(year, month - 1, day);
+  if (dt.getFullYear() !== year || dt.getMonth() !== month - 1 || dt.getDate() !== day) return null;
+  if (dt > new Date()) return null;
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+/** Idade mínima (padrão 13, alinhado aos Termos). */
+export function isMinAge(isoDate: string, minAge = 13, now = new Date()): boolean {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  if (!y || !m || !d) return false;
+  const birth = new Date(y, m - 1, d);
+  let age = now.getFullYear() - birth.getFullYear();
+  const md = now.getMonth() - birth.getMonth();
+  if (md < 0 || (md === 0 && now.getDate() < birth.getDate())) age -= 1;
+  return age >= minAge;
+}
+
+export function formatEmailInput(v: string): string {
+  return v.trim().toLowerCase().replace(/\s+/g, '');
+}
+
 /* ------------------------------- Chave Pix ----------------------------------- */
 
 export type PixKeyType = 'cpf' | 'phone' | 'email' | 'random';

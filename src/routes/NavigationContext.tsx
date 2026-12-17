@@ -9,6 +9,10 @@ import React, {
 import { View, ActivityIndicator, StyleSheet } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase, setCachedUserFromSession } from "../lib/supabase";
+import {
+  LegalConsent,
+  hasAcceptedLegal,
+} from "../pages/LegalConsent/LegalConsent";
 
 export type ScreenName =
   | "Login"
@@ -37,7 +41,11 @@ export type ScreenName =
   | "GiftProfile"
   | "RealGifts"
   | "Pet"
-  | "Admin";
+  | "Admin"
+  | "MerchantLogin"
+  | "MerchantPortal"
+  | "MerchantRegister"
+  | "Store";
 
 interface NavigationContextType {
   currentScreen: ScreenName;
@@ -52,7 +60,27 @@ const NavigationContext = createContext<NavigationContextType | undefined>(
 export const NavigationProvider = ({ children }: { children: ReactNode }) => {
   const [currentScreen, setCurrentScreen] = useState<ScreenName>("Login");
   const [authReady, setAuthReady] = useState(false);
+  const [legalChecked, setLegalChecked] = useState(false);
+  const [legalAccepted, setLegalAccepted] = useState(false);
   const bootstrappedRef = useRef(false);
+
+  useEffect(() => {
+    let mounted = true;
+    hasAcceptedLegal()
+      .then((ok) => {
+        if (!mounted) return;
+        setLegalAccepted(ok);
+        setLegalChecked(true);
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setLegalAccepted(false);
+        setLegalChecked(true);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -95,11 +123,20 @@ export const NavigationProvider = ({ children }: { children: ReactNode }) => {
     setCurrentScreen(screen);
   };
 
-  if (!authReady) {
+  if (!legalChecked || !authReady) {
     return (
       <View style={styles.boot}>
         <ActivityIndicator size="large" color="#C0F93C" />
       </View>
+    );
+  }
+
+  if (!legalAccepted) {
+    return (
+      <LegalConsent
+        mode="gate"
+        onAccepted={() => setLegalAccepted(true)}
+      />
     );
   }
 

@@ -26,6 +26,7 @@ import {
     NativeDailyCall,
     type NativeDailyCallHandle,
     type LiveChatMessage,
+    type LiveRoomPerson,
 } from '../../components/LiveRoom/NativeDailyCall';
 import { postsService } from '../../services/postsService';
 import { authService } from '../../services/authService';
@@ -61,6 +62,7 @@ import type { LivePetSnapshot } from '../../types/models';
 import { styles } from './CreateVideo.styles';
 import { useSafePad } from '../../hooks/useSafePad';
 import { KeyboardAvoid } from '../../components/KeyboardAvoid/KeyboardAvoid';
+import { LiveViewersSheet } from '../../components/LiveDemoItem/LiveViewersSheet';
 import { SoundPicker } from '../../components/SoundPicker/SoundPicker';
 import type { SoundTrack } from '../../lib/soundCatalog';
 import { createTrackPlayer, type TrackPlayer } from '../../services/soundService';
@@ -199,10 +201,14 @@ export const CreateVideo = () => {
     const [liveProvider, setLiveProvider] = useState<LiveProviderName>('local');
     const [liveRoomName, setLiveRoomName] = useState<string | null>(null);
     const [liveStarting, setLiveStarting] = useState(false);
+    /** Libera CameraView/DeepAR antes de montar Daily — evita crash nativo no Android */
+    const [liveDailyReady, setLiveDailyReady] = useState(false);
     const [maxGuests, setMaxGuests] = useState(4);
     const [liveGuests, setLiveGuests] = useState<LiveGuest[]>([]);
     const [liveViewerCount, setLiveViewerCount] = useState(0);
     const [liveRemoteCount, setLiveRemoteCount] = useState(0);
+    const [livePeople, setLivePeople] = useState<LiveRoomPerson[]>([]);
+    const [liveViewersOpen, setLiveViewersOpen] = useState(false);
     const [liveChat, setLiveChat] = useState<LiveChatMessage[]>([]);
     const [liveChatInput, setLiveChatInput] = useState('');
     const [showLiveChat, setShowLiveChat] = useState(true);
@@ -387,6 +393,8 @@ export const CreateVideo = () => {
             setLiveChat([]);
             setLiveChatInput('');
             setLiveRemoteCount(0);
+            setLivePeople([]);
+            setLiveViewersOpen(false);
             setShowLiveChat(true);
         }
     }, [isLiveOn]);
@@ -521,6 +529,7 @@ export const CreateVideo = () => {
             } catch (e: any) {
                 console.warn('Erro ao encerrar LIVE:', e?.message || e);
             }
+            setLiveDailyReady(false);
             setIsLiveOn(false);
             setActiveLiveId(null);
             setLiveRoomUrl(null);
@@ -634,9 +643,14 @@ export const CreateVideo = () => {
             setLiveHostName(hostDisplayName);
             setFacing('front');
             setLivePanel(null);
+            setLiveDailyReady(false);
+            // Desmonta CameraView/DeepAR primeiro; só depois sobe o Daily (câmera livre)
             setIsLiveOn(true);
+            await new Promise((r) => setTimeout(r, 450));
+            setLiveDailyReady(true);
         } catch (e: any) {
             console.error('Erro ao iniciar LIVE:', e);
+            setLiveDailyReady(false);
             Alert.alert('Erro', e?.message || 'Não foi possível iniciar a LIVE');
         } finally {
             setLiveStarting(false);
@@ -1251,7 +1265,7 @@ export const CreateVideo = () => {
 
                 {/* Preview: câmera nativa. No ar: Daily RN SDK (WebRTC nativo no app). */}
                 <View style={styles.cameraLayer} pointerEvents="none">
-                    {isLiveOn && liveRoomUrl && liveProvider === 'daily' ? (
+                    {isLiveOn && liveRoomUrl && liveProvider === 'daily' && liveDailyReady ? (
                         <NativeDailyCall
                             ref={dailyCallRef}
                             roomUrl={liveRoomUrl}
@@ -1261,12 +1275,15 @@ export const CreateVideo = () => {
                             style={styles.camera}
                             onError={(msg) => Alert.alert('LIVE', msg)}
                             onRemoteCountChange={setLiveRemoteCount}
+                            onParticipantsChange={setLivePeople}
                             onChatMessage={pushLiveChat}
                         />
                     ) : isLiveOn ? (
                         <View style={[styles.camera, styles.liveCameraHandoff]}>
                             <Text style={styles.liveCameraHandoffText}>
-                                Configure EXPO_PUBLIC_DAILY_API_KEY para transmitir nativo no app.
+                                {liveProvider === 'daily'
+                                    ? 'Liberando câmera e entrando no ar…'
+                                    : 'Configure EXPO_PUBLIC_DAILY_API_KEY para transmitir nativo no app.'}
                             </Text>
                         </View>
                     ) : useDeepAr ? (
@@ -1357,12 +1374,17 @@ export const CreateVideo = () => {
                                         AO VIVO · {formatTime(liveSeconds)}
                                     </Text>
                                 </View>
-                                <View style={styles.liveViewerPill}>
-                                    <Ionicons name="eye" size={14} color="#fff" />
+                                <TouchableOpacity
+                                    style={styles.liveViewerPill}
+                                    onPress={() => setLiveViewersOpen(true)}
+                                    activeOpacity={0.85}
+                                    accessibilityLabel="Ver quem está na live"
+                                >
+                                    <Ionicons name="people" size={14} color="#fff" />
                                     <Text style={styles.liveViewerPillText}>
-                                        {Math.max(liveViewerCount, liveRemoteCount)}
+                                        {Math.max(liveViewerCount, liveRemoteCount, livePeople.filter((p) => !p.local).length)}
                                     </Text>
-                                </View>
+                                </TouchableOpacity>
                             </View>
                         ) : (
                             <Text style={styles.liveHeaderTitle}>LIVE</Text>
@@ -1393,6 +1415,19 @@ export const CreateVideo = () => {
                             </TouchableOpacity>
                         </View>
                     </View>
+
+                    {isLiveOn && pendingGuests.length > 0 ? (
+                        <TouchableOpacity
+                            style={[styles.liveGuestAlert, { top: liveTop + 58 }]}
+                            onPress={() => toggleLivePanel('guests')}
+                            activeOpacity={0.9}
+                        >
+                            <Ionicons name="person-add" size={16} color="#111" />
+                            <Text style={styles.liveGuestAlertText}>
+                                {pendingGuests.length} {pendingGuests.length === 1 ? 'pedido' : 'pedidos'} para entrar no ar
+                            </Text>
+                        </TouchableOpacity>
+                    ) : null}
 
                     {isLiveOn && showLiveChat ? (
                         <View style={[styles.liveChatDock, { bottom: 210 + liveBottom }]} pointerEvents="box-none">
@@ -1564,7 +1599,16 @@ export const CreateVideo = () => {
                                     ]}
                                     onPress={() => toggleLivePanel('guests')}
                                 >
-                                    <Ionicons name="people" size={20} color="#FFF" />
+                                    <View>
+                                        <Ionicons name="people" size={20} color="#FFF" />
+                                        {pendingGuests.length > 0 ? (
+                                            <View style={styles.liveGuestBadge}>
+                                                <Text style={styles.liveGuestBadgeText}>
+                                                    {pendingGuests.length}
+                                                </Text>
+                                            </View>
+                                        ) : null}
+                                    </View>
                                     <Text style={styles.liveActionText}>Convidados</Text>
                                 </TouchableOpacity>
                             ) : null}
@@ -1664,6 +1708,24 @@ export const CreateVideo = () => {
                         )}
                     </View>
                 </View>
+                <LiveViewersSheet
+                    visible={liveViewersOpen}
+                    viewerCount={Math.max(
+                        liveViewerCount,
+                        liveRemoteCount,
+                        livePeople.filter((p) => !p.local).length
+                    )}
+                    viewers={livePeople
+                        .filter((p) => !p.local)
+                        .map((p) => ({
+                            uid: p.sessionId,
+                            displayName: p.userName || 'Espectador',
+                            username: p.userName || 'espectador',
+                            photoURL: null,
+                        }))}
+                    onClose={() => setLiveViewersOpen(false)}
+                    onOpenProfile={() => setLiveViewersOpen(false)}
+                />
             </KeyboardAvoid>
         );
     };

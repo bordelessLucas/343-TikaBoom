@@ -46,7 +46,8 @@ export function LiveViewersSheet({
             <View>
               <Text style={s.title}>Na live agora</Text>
               <Text style={s.sub}>
-                {viewerCount.toLocaleString('pt-BR')} assistindo · {viewers.length} em destaque
+                {viewerCount.toLocaleString('pt-BR')} na sala
+                  {viewers.length ? ` · ${viewers.length} visíveis` : ''}
               </Text>
             </View>
             <TouchableOpacity style={s.close} onPress={onClose} hitSlop={10}>

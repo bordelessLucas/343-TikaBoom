@@ -53,6 +53,9 @@ export async function prepareHostLiveRoom(params: {
       userName: params.displayName,
       isOwner: true,
       enablePrejoinUi: false,
+      canSend: true,
+      startVideoOff: false,
+      startAudioOff: false,
     });
     return {
       provider: 'daily',
@@ -101,6 +104,9 @@ export async function prepareViewerLiveRoom(params: {
         userName: params.displayName,
         isOwner: false,
         enablePrejoinUi: false,
+        canSend: true,
+        startVideoOff: true,
+        startAudioOff: true,
       });
     } catch (e) {
       console.warn('Daily viewer token falhou, entrando sem token:', e);
@@ -137,6 +143,9 @@ export async function prepareViewerLiveRoom(params: {
         userName: params.displayName,
         isOwner: false,
         enablePrejoinUi: false,
+        canSend: true,
+        startVideoOff: true,
+        startAudioOff: true,
       });
     } catch {
       // ignore
@@ -184,6 +193,9 @@ export async function prepareGuestLiveRoom(params: {
         userName: params.displayName,
         isOwner: false,
         enablePrejoinUi: false,
+        canSend: true,
+        startVideoOff: false,
+        startAudioOff: false,
       });
     } catch {
       // ignore

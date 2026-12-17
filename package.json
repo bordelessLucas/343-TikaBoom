@@ -6,7 +6,10 @@
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "verify:media": "node scripts/verify-media-driver.mjs",
+    "cleanup:media": "node scripts/cleanup-orphan-media.mjs",
+    "cleanup:media:delete": "node scripts/cleanup-orphan-media.mjs --delete"
   },
   "dependencies": {
     "@daily-co/config-plugin-rn-daily-js": "^0.0.13",

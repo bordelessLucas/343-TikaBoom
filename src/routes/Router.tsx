@@ -23,6 +23,10 @@ import { LiveWatch } from "../pages/LiveWatch/LiveWatch";
 import { GiftProfile } from "../pages/GiftProfile/GiftProfile";
 import { RealGifts } from "../pages/RealGifts/RealGifts";
 import { Admin } from "../pages/Admin/Admin";
+import { MerchantLogin } from "../pages/MerchantLogin/MerchantLogin";
+import { MerchantPortal } from "../pages/MerchantPortal/MerchantPortal";
+import { MerchantRegister } from "../pages/MerchantRegister/MerchantRegister";
+import { Store } from "../pages/Store/Store";
 import { Pet } from "../pages/Pet/Pet";
 import { useNavigation } from "./NavigationContext";
 import { BottomNavigation } from "../components/BottomNavigation/BottomNavigation";
@@ -82,13 +86,21 @@ export const Router = () => {
         return <Pet />;
       case "Admin":
         return <Admin />;
+      case "MerchantLogin":
+        return <MerchantLogin />;
+      case "MerchantPortal":
+        return <MerchantPortal />;
+      case "MerchantRegister":
+        return <MerchantRegister />;
+      case "Store":
+        return <Store />;
       default:
         return <Login />;
     }
   };
 
   // Câmera / assistir live: tela cheia sem bottom nav (lista de lives mantém a nav)
-  const showBottomNav = ["Home", "Live", "Cameras", "Messages", "MyProfile", "Friends"].includes(currentScreen);
+  const showBottomNav = ["Home", "Live", "Cameras", "Messages", "MyProfile", "Friends", "Store"].includes(currentScreen);
 
   return (
     <>

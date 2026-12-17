@@ -14,6 +14,7 @@ import {
   Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { Camera } from 'expo-camera';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useNavigation } from '../../routes/NavigationContext';
 import { livesService, LiveSession } from '../../services/livesService';
@@ -21,12 +22,14 @@ import {
   NativeDailyCall,
   type NativeDailyCallHandle,
   type LiveChatMessage,
+  type LiveRoomPerson,
 } from '../../components/LiveRoom/NativeDailyCall';
+import { LiveViewersSheet } from '../../components/LiveDemoItem/LiveViewersSheet';
 import { LiveTapOverlay } from '../../components/LiveTap/LiveTapOverlay';
 import { LivePetOverlay } from '../../components/Pet/LivePetOverlay';
 import { petService } from '../../services/petService';
 import { isTapPersisted } from '../../services/liveLikesService';
-import { prepareViewerLiveRoom, prepareGuestLiveRoom } from '../../services/liveProvider';
+import { prepareViewerLiveRoom } from '../../services/liveProvider';
 import { liveGuestsService } from '../../services/liveGuestsService';
 import { realGiftService } from '../../services/realGiftService';
 import {
@@ -93,6 +96,8 @@ export const LiveWatch = () => {
   const [liveChat, setLiveChat] = useState<LiveChatMessage[]>([]);
   const [chatInput, setChatInput] = useState('');
   const dailyCallRef = useRef<NativeDailyCallHandle | null>(null);
+  const [roomPeople, setRoomPeople] = useState<LiveRoomPerson[]>([]);
+  const [viewersOpen, setViewersOpen] = useState(false);
   const [myGuest, setMyGuest] = useState<LiveGuest | null>(null);
   const [requesting, setRequesting] = useState(false);
   const [joiningAsGuest, setJoiningAsGuest] = useState(false);
@@ -248,28 +253,22 @@ export const LiveWatch = () => {
     });
   };
 
-  const upgradeToGuestPublish = useCallback(async (session: LiveSession) => {
+  const upgradeToGuestPublish = useCallback(async (_session: LiveSession) => {
     if (guestPublishRef.current || joiningRef.current) return;
     joiningRef.current = true;
     guestPublishRef.current = true;
     setJoiningAsGuest(true);
     try {
-      const name =
-        auth.currentUser?.displayName ||
-        auth.currentUser?.email?.split('@')[0] ||
-        'Viewer';
-      const prepared = await prepareGuestLiveRoom({
-        roomName: session.roomName,
-        roomUrl: session.roomUrl,
-        provider: session.provider,
-        displayName: name,
-      });
-      setViewerName(name);
-      setRoomUrl(prepared.roomUrl);
-      setRoomToken(prepared.token || null);
+      const cam = await Camera.requestCameraPermissionsAsync();
+      const mic = await Camera.requestMicrophonePermissionsAsync();
+      if (!cam.granted || !mic.granted) {
+        throw new Error('Permita câmera e microfone para entrar no ar com o host.');
+      }
       setPublishCam(true);
+      await dailyCallRef.current?.setPublishing(true);
     } catch (e: any) {
       guestPublishRef.current = false;
+      setPublishCam(false);
       Alert.alert('Participar', e?.message || 'Não foi possível entrar com câmera');
     } finally {
       joiningRef.current = false;
@@ -277,23 +276,11 @@ export const LiveWatch = () => {
     }
   }, []);
 
-  const downgradeToViewer = useCallback(async (session: LiveSession) => {
+  const downgradeToViewer = useCallback(async (_session: LiveSession) => {
     guestPublishRef.current = false;
+    setPublishCam(false);
     try {
-      const name =
-        auth.currentUser?.displayName ||
-        auth.currentUser?.email?.split('@')[0] ||
-        'Viewer';
-      const prepared = await prepareViewerLiveRoom({
-        roomName: session.roomName,
-        roomUrl: session.roomUrl,
-        provider: session.provider,
-        displayName: name,
-      });
-      setViewerName(name);
-      setRoomUrl(prepared.roomUrl);
-      setRoomToken(prepared.token || null);
-      setPublishCam(false);
+      await dailyCallRef.current?.setPublishing(false);
     } catch {
       // mantém sala atual
     }
@@ -472,6 +459,11 @@ export const LiveWatch = () => {
 
     setRequesting(true);
     try {
+      const cam = await Camera.requestCameraPermissionsAsync();
+      const mic = await Camera.requestMicrophonePermissionsAsync();
+      if (!cam.granted || !mic.granted) {
+        throw new Error('Permita câmera e microfone para pedir para entrar no ar.');
+      }
       const guest = await liveGuestsService.requestJoin(live.id);
       setMyGuest(guest);
       if (guest.status === 'approved') {
@@ -523,12 +515,12 @@ export const LiveWatch = () => {
           {roomUrl ? (
             <NativeDailyCall
               ref={dailyCallRef}
-              key={`${roomUrl}-${publishCam ? 'pub' : 'view'}-${roomToken || 'anon'}`}
               roomUrl={roomUrl}
               token={roomToken}
               userName={viewerName}
               publish={publishCam}
               style={styles.fill}
+              onParticipantsChange={setRoomPeople}
               onChatMessage={(msg) => setLiveChat((prev) => [...prev.slice(-40), msg])}
             />
           ) : (
@@ -579,41 +571,18 @@ export const LiveWatch = () => {
                 {live.title}
               </Text>
             </View>
-            <Text style={styles.viewers}>{live.viewerCount}</Text>
+            <TouchableOpacity
+              style={styles.viewers}
+              onPress={() => setViewersOpen(true)}
+              activeOpacity={0.85}
+              accessibilityLabel="Ver público da live"
+            >
+              <Ionicons name="people" size={14} color="#fff" />
+              <Text style={styles.viewersText}>
+                {Math.max(live.viewerCount, roomPeople.filter((p) => !p.local).length)}
+              </Text>
+            </TouchableOpacity>
           </View>
-
-          {live.hostId !== auth.currentUser?.uid && (
-            <View style={[styles.joinBar, { bottom: safe.bottom + 90 }]}>
-              {joiningAsGuest ? (
-                <View style={styles.joinPending}>
-                  <ActivityIndicator color="#C0F93C" size="small" />
-                  <Text style={styles.joinPendingText}>Entrando no grid…</Text>
-                </View>
-              ) : guestStatus === 'approved' ? (
-                <TouchableOpacity style={styles.leaveJoinBtn} onPress={leaveGuest}>
-                  <Ionicons name="exit-outline" size={18} color="#fff" />
-                  <Text style={styles.leaveJoinText}>Sair do grid</Text>
-                </TouchableOpacity>
-              ) : guestStatus === 'pending' ? (
-                <View style={styles.joinPending}>
-                  <Ionicons name="hourglass-outline" size={18} color="#C0F93C" />
-                  <Text style={styles.joinPendingText}>Aguardando host…</Text>
-                </View>
-              ) : canRequest ? (
-                <TouchableOpacity
-                  style={styles.joinBtn}
-                  onPress={requestJoin}
-                  disabled={requesting}
-                  activeOpacity={0.85}
-                >
-                  <Ionicons name="videocam" size={18} color="#111" />
-                  <Text style={styles.joinBtnText}>
-                    {requesting ? 'Enviando…' : 'Pedir para participar'}
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
-          )}
 
           <View style={[styles.chatDock, { bottom: safe.bottom + 88 }]} pointerEvents="box-none">
             <View style={styles.chatList}>
@@ -672,6 +641,40 @@ export const LiveWatch = () => {
               </TouchableOpacity>
             </View>
           </View>
+
+          {live.hostId !== auth.currentUser?.uid ? (
+            <View style={[styles.rightRail, { bottom: safe.bottom + 92 }]} pointerEvents="box-none">
+              {joiningAsGuest ? (
+                <View style={styles.railChip}>
+                  <ActivityIndicator color="#111" size="small" />
+                  <Text style={styles.railChipText}>Entrando</Text>
+                </View>
+              ) : guestStatus === 'approved' ? (
+                <TouchableOpacity style={[styles.railChip, styles.railChipLeave]} onPress={leaveGuest}>
+                  <Ionicons name="exit-outline" size={20} color="#fff" />
+                  <Text style={[styles.railChipText, { color: '#fff' }]}>Sair</Text>
+                </TouchableOpacity>
+              ) : guestStatus === 'pending' ? (
+                <View style={[styles.railChip, styles.railChipWait]}>
+                  <Ionicons name="hourglass-outline" size={20} color="#111" />
+                  <Text style={styles.railChipText}>Aguardando</Text>
+                </View>
+              ) : canRequest ? (
+                <TouchableOpacity
+                  style={styles.railChip}
+                  onPress={requestJoin}
+                  disabled={requesting}
+                  activeOpacity={0.85}
+                  accessibilityLabel="Pedir para participar da live"
+                >
+                  <Ionicons name="videocam" size={22} color="#111" />
+                  <Text style={styles.railChipText}>
+                    {requesting ? 'Enviando' : 'Entrar no ar'}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : null}
 
           <TouchableOpacity
             style={[styles.giftFab, { bottom: safe.bottom + 24 }]}
@@ -754,6 +757,20 @@ export const LiveWatch = () => {
           </Modal>
 
           <GiftEffectOverlay gift={giftEffect} onFinished={() => setGiftEffect(null)} />
+          <LiveViewersSheet
+            visible={viewersOpen}
+            viewerCount={Math.max(live.viewerCount, roomPeople.filter((p) => !p.local).length)}
+            viewers={roomPeople
+              .filter((p) => !p.local)
+              .map((p) => ({
+                uid: p.sessionId,
+                displayName: p.userName || 'Espectador',
+                username: p.userName || 'espectador',
+                photoURL: null,
+              }))}
+            onClose={() => setViewersOpen(false)}
+            onOpenProfile={() => setViewersOpen(false)}
+          />
         </KeyboardAvoid>
       )}
       {dialog}
@@ -801,7 +818,18 @@ const styles = StyleSheet.create({
   },
   dotText: { color: '#fff', fontSize: 9, fontWeight: '800' },
   metaTitle: { color: '#fff', fontWeight: '700', fontSize: 14 },
-  viewers: { color: '#fff', fontWeight: '600', fontSize: 12 },
+  viewers: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.2)',
+  },
+  viewersText: { color: '#fff', fontWeight: '800', fontSize: 12 },
   liveBadge: {
     color: '#FF2D55',
     fontWeight: '900',
@@ -811,46 +839,35 @@ const styles = StyleSheet.create({
   title: { color: '#fff', fontSize: 20, fontWeight: '800', textAlign: 'center' },
   sub: { color: 'rgba(255,255,255,0.7)', textAlign: 'center' },
   hint: { color: '#C0F93C', textAlign: 'center', marginTop: 12, fontSize: 12 },
-  joinBar: {
+  rightRail: {
     position: 'absolute',
-    left: 16,
-    right: 80,
-    zIndex: 20,
-  },
-  joinBtn: {
-    flexDirection: 'row',
+    right: 12,
+    zIndex: 50,
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
+  },
+  railChip: {
+    width: 64,
+    minHeight: 64,
+    borderRadius: 18,
     backgroundColor: '#C0F93C',
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: 14,
-  },
-  joinBtnText: { color: '#111', fontWeight: '800', fontSize: 14 },
-  joinPending: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: 'rgba(0,0,0,0.65)',
-    borderWidth: 1,
-    borderColor: 'rgba(192,249,60,0.45)',
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: 14,
-  },
-  joinPendingText: { color: '#C0F93C', fontWeight: '700', fontSize: 13 },
-  leaveJoinBtn: {
-    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    backgroundColor: 'rgba(255,45,85,0.85)',
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: 14,
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+    gap: 4,
   },
-  leaveJoinText: { color: '#fff', fontWeight: '800', fontSize: 14 },
+  railChipText: {
+    color: '#111',
+    fontWeight: '800',
+    fontSize: 9,
+    textAlign: 'center',
+  },
+  railChipWait: {
+    backgroundColor: '#FFE08A',
+  },
+  railChipLeave: {
+    backgroundColor: '#FF2D55',
+  },
   giftFab: {
     position: 'absolute',
     right: 16,
@@ -860,8 +877,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#C0F93C',
     alignItems: 'center',
     justifyContent: 'center',
-    zIndex: 20,
-    elevation: 8,
+    zIndex: 40,
+    elevation: 0,
   },
   modalOverlay: {
     flex: 1,
@@ -905,8 +922,8 @@ const styles = StyleSheet.create({
   chatDock: {
     position: 'absolute',
     left: 12,
-    right: 72,
-    zIndex: 30,
+    right: 88,
+    zIndex: 12,
   },
   chatList: { marginBottom: 8, gap: 4 },
   chatRow: {

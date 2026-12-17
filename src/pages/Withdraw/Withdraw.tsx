@@ -1,5 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Image,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useNavigation } from '../../routes/NavigationContext';
@@ -31,10 +40,12 @@ import {
   validatePixKey,
   type PixKeyType,
 } from '../../lib/brPayments';
+import { pickPhoto } from '../../lib/photoPicker';
 import { payoutService, type PayoutAccount, type Withdrawal } from '../../services/payoutService';
+import { profilePrivateService } from '../../services/profilePrivateService';
 import { walletService } from '../../services/walletService';
 
-type Step = 'form' | 'review' | 'done';
+type Step = 'kyc' | 'form' | 'review' | 'done';
 
 export const Withdraw = () => {
   const { navigate } = useNavigation();
@@ -46,6 +57,13 @@ export const Withdraw = () => {
   const [balance, setBalance] = useState(0);
   const [account, setAccount] = useState<PayoutAccount | null>(null);
   const [editing, setEditing] = useState(false);
+
+  // KYC leve (só no saque)
+  const [kycCpf, setKycCpf] = useState('');
+  const [selfieUri, setSelfieUri] = useState<string | null>(null);
+  const [kycError, setKycError] = useState<string | null>(null);
+  const [kycBusy, setKycBusy] = useState(false);
+  const [kycReady, setKycReady] = useState(false);
 
   // formulário da conta
   const [keyType, setKeyType] = useState<PixKeyType>('cpf');
@@ -66,10 +84,19 @@ export const Withdraw = () => {
   const load = useCallback(async () => {
     setLoadError(null);
     try {
-      const [bal, acc] = await Promise.all([walletService.getBalanceCents(), payoutService.getAccount()]);
+      const [bal, acc, priv] = await Promise.all([
+        walletService.getBalanceCents(),
+        payoutService.getAccount(),
+        profilePrivateService.getMine(),
+      ]);
       setBalance(bal);
       setAccount(acc);
       if (!acc) setEditing(true);
+
+      const ready = profilePrivateService.isKycReadyForWithdraw(priv);
+      setKycReady(ready);
+      if (priv?.cpf) setKycCpf(formatCpf(priv.cpf));
+      setStep(ready ? 'form' : 'kyc');
     } catch (e: any) {
       setLoadError(e?.message ?? 'Não foi possível carregar seus dados.');
     } finally {
@@ -80,6 +107,40 @@ export const Withdraw = () => {
   useEffect(() => {
     load();
   }, [load]);
+
+  /* --------------------------------- KYC --------------------------------- */
+
+  const takeSelfie = async () => {
+    setKycError(null);
+    try {
+      const uri = await pickPhoto({ aspect: [1, 1], title: 'Selfie para verificação' });
+      if (uri) setSelfieUri(uri);
+    } catch (e: any) {
+      setKycError(e?.message ?? 'Não foi possível abrir a câmera.');
+    }
+  };
+
+  const submitKyc = async () => {
+    setKycError(null);
+    if (!isValidCpf(kycCpf)) {
+      setKycError('Informe um CPF válido.');
+      return;
+    }
+    if (!selfieUri) {
+      setKycError('Tire uma selfie para continuar o saque.');
+      return;
+    }
+    setKycBusy(true);
+    try {
+      await profilePrivateService.submitKycSelfie(selfieUri, onlyDigits(kycCpf));
+      setKycReady(true);
+      setStep('form');
+    } catch (e: any) {
+      setKycError(e?.message ?? 'Não foi possível enviar a verificação.');
+    } finally {
+      setKycBusy(false);
+    }
+  };
 
   /* ----------------------------- Conta de recebimento ----------------------------- */
 
@@ -137,6 +198,10 @@ export const Withdraw = () => {
   const review = () => {
     setAmountTouched(true);
     setError(null);
+    if (!kycReady) {
+      setStep('kyc');
+      return;
+    }
     if (editing || !account) {
       setError('Salve a conta Pix que vai receber o saque antes de continuar.');
       return;
@@ -153,13 +218,16 @@ export const Withdraw = () => {
     setBusy(true);
     setError(null);
     try {
+      if (!kycReady) {
+        setStep('kyc');
+        return;
+      }
       const w = await payoutService.requestWithdrawal(cents);
       setCreated(w);
       setStep('done');
       walletService.getBalanceCents().then(setBalance).catch(() => {});
     } catch (e: any) {
       setError(e?.message ?? 'Não foi possível enviar o pedido.');
-      // se o servidor recusou por saldo, atualiza a tela com o saldo real
       walletService.getBalanceCents().then(setBalance).catch(() => {});
     } finally {
       setBusy(false);
@@ -167,13 +235,20 @@ export const Withdraw = () => {
   };
 
   const goBack = () => {
-    if (busy) return;
+    if (busy || kycBusy) return;
     if (step === 'review') {
+      setStep('form');
+      return;
+    }
+    if (step === 'kyc' && kycReady) {
       setStep('form');
       return;
     }
     navigate('Wallet');
   };
+
+  const headerTitle =
+    step === 'kyc' ? 'Verificação' : step === 'review' ? 'Revisar saque' : 'Sacar';
 
   /* ----------------------------------- UI ----------------------------------- */
 
@@ -181,7 +256,9 @@ export const Withdraw = () => {
 
   let footer: React.ReactNode = null;
   if (!loading && !loadError) {
-    if (step === 'form') {
+    if (step === 'kyc') {
+      footer = <Button label="Continuar para o saque" onPress={submitKyc} loading={kycBusy} loadingLabel="Enviando" />;
+    } else if (step === 'form') {
       footer = noBalance ? (
         <Button label="Adicionar dinheiro" icon="add" onPress={() => navigate('Deposit')} />
       ) : (
@@ -195,15 +272,13 @@ export const Withdraw = () => {
         </>
       );
     } else {
-      footer = (
-        <Button label="Ver carteira" onPress={() => navigate('Wallet')} />
-      );
+      footer = <Button label="Ver carteira" onPress={() => navigate('Wallet')} />;
     }
   }
 
   return (
     <LinearGradient colors={['#28002b', '#1a1a2e', '#0a0a1a']} style={s.container}>
-      <PayHeader title={step === 'review' ? 'Revisar saque' : 'Sacar'} onBack={goBack} paddingTop={safe.paddingTop} />
+      <PayHeader title={headerTitle} onBack={goBack} paddingTop={safe.paddingTop} />
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
@@ -228,12 +303,64 @@ export const Withdraw = () => {
             </View>
           ) : (
             <Enter key={step}>
+              {step === 'kyc' && (
+                <View>
+                  <Text style={s.kycTitle}>Verificação para saque</Text>
+                  <Text style={s.kycSub}>
+                    Para sacar, precisamos do seu CPF e de uma selfie. Isso não é pedido no cadastro — só na hora do
+                    dinheiro sair.
+                  </Text>
+
+                  <Surface>
+                    <Field
+                      label="Seu CPF"
+                      value={kycCpf}
+                      onChangeText={(t) => setKycCpf(formatCpf(t))}
+                      keyboardType="number-pad"
+                      placeholder="000.000.000-00"
+                      maxLength={14}
+                    />
+
+                    <Text style={s.fieldLabel}>Selfie</Text>
+                    {selfieUri ? (
+                      <View style={s.selfieWrap}>
+                        <Image source={{ uri: selfieUri }} style={s.selfie} />
+                        <Press onPress={takeSelfie} style={s.selfieChange}>
+                          <Text style={s.link}>Trocar foto</Text>
+                        </Press>
+                      </View>
+                    ) : (
+                      <Button label="Tirar selfie" icon="photo-camera" variant="outline" onPress={takeSelfie} />
+                    )}
+
+                    {!!kycError && (
+                      <View style={{ marginTop: 12 }}>
+                        <InlineError message={kycError} />
+                      </View>
+                    )}
+                  </Surface>
+
+                  <View style={{ marginTop: 18 }}>
+                    <InlineNote icon="verified-user">
+                      A selfie fica no seu perfil privado (só você e a equipe de análise). Não aparece no feed.
+                    </InlineNote>
+                  </View>
+                </View>
+              )}
+
               {step === 'form' && (
                 <View>
                   <View style={s.balanceRow}>
                     <Text style={s.balanceLabel}>Disponível para saque</Text>
                     <Text style={s.balanceValue}>{money(balance)}</Text>
                   </View>
+
+                  {kycReady ? (
+                    <View style={s.kycBadge}>
+                      <MaterialIcons name="verified-user" size={16} color={PAY.accent} />
+                      <Text style={s.kycBadgeText}>Verificação enviada</Text>
+                    </View>
+                  ) : null}
 
                   <Text style={s.groupLabel}>Conta para receber</Text>
                   {!editing && account ? (
@@ -436,6 +563,26 @@ const s = StyleSheet.create({
   scroll: { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 32, flexGrow: 1 },
   footer: { paddingHorizontal: 20, paddingTop: 12, gap: 4, borderTopWidth: StyleSheet.hairlineWidth, borderColor: PAY.border },
   center: { alignItems: 'center', justifyContent: 'center', paddingVertical: 80, gap: 10 },
+
+  kycTitle: { color: PAY.text, fontSize: 22, fontWeight: '800', marginTop: 8 },
+  kycSub: { color: PAY.muted, fontSize: 14, lineHeight: 21, marginTop: 8, marginBottom: 20 },
+  kycBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    alignSelf: 'flex-start',
+    marginTop: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(192,249,60,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(192,249,60,0.35)',
+  },
+  kycBadgeText: { color: PAY.accent, fontSize: 12, fontWeight: '700' },
+  selfieWrap: { alignItems: 'center', gap: 10 },
+  selfie: { width: 160, height: 160, borderRadius: 80, backgroundColor: PAY.surfaceStrong },
+  selfieChange: { paddingVertical: 6 },
 
   balanceRow: { marginTop: 4 },
   balanceLabel: { color: PAY.muted, fontSize: 14, fontWeight: '600' },

@@ -43,10 +43,18 @@ export type LiveChatMessage = {
   at: number;
 };
 
+export type LiveRoomPerson = {
+  sessionId: string;
+  userName: string;
+  local: boolean;
+  publishing: boolean;
+};
+
 export type NativeDailyCallHandle = {
   cycleCamera: () => Promise<void>;
   setTorch: (on: boolean) => Promise<boolean>;
   sendChat: (text: string) => boolean;
+  setPublishing: (on: boolean) => Promise<void>;
 };
 
 type Props = {
@@ -61,6 +69,7 @@ type Props = {
   onLeft?: () => void;
   /** Remotes na sala (exclui local) — útil para contagem ao vivo */
   onRemoteCountChange?: (count: number) => void;
+  onParticipantsChange?: (people: LiveRoomPerson[]) => void;
   onChatMessage?: (msg: LiveChatMessage) => void;
 };
 
@@ -92,6 +101,7 @@ export const NativeDailyCall = forwardRef<NativeDailyCallHandle, Props>(function
     onError,
     onLeft,
     onRemoteCountChange,
+    onParticipantsChange,
     onChatMessage,
   },
   ref
@@ -109,6 +119,10 @@ export const NativeDailyCall = forwardRef<NativeDailyCallHandle, Props>(function
   chatCb.current = onChatMessage;
   const remoteCb = useRef(onRemoteCountChange);
   remoteCb.current = onRemoteCountChange;
+  const peopleCb = useRef(onParticipantsChange);
+  peopleCb.current = onParticipantsChange;
+  const publishRef = useRef(publish);
+  publishRef.current = publish;
 
   useImperativeHandle(ref, () => ({
     async cycleCamera() {
@@ -155,6 +169,12 @@ export const NativeDailyCall = forwardRef<NativeDailyCallHandle, Props>(function
         return false;
       }
     },
+    async setPublishing(on: boolean) {
+      const call = callRef.current;
+      if (!call) return;
+      await call.setLocalVideo(on);
+      await call.setLocalAudio(on);
+    },
   }));
 
   useEffect(() => {
@@ -169,6 +189,14 @@ export const NativeDailyCall = forwardRef<NativeDailyCallHandle, Props>(function
           setParticipants(list);
           const remotes = list.filter((p) => !p.local).length;
           remoteCb.current?.(remotes);
+          peopleCb.current?.(
+            list.map((p) => ({
+              sessionId: p.session_id,
+              userName: (p.user_name || 'Espectador').slice(0, 40),
+              local: !!p.local,
+              publishing: !!pickTrack(p, 'video'),
+            }))
+          );
         }
       } catch {
         // ignore
@@ -199,9 +227,20 @@ export const NativeDailyCall = forwardRef<NativeDailyCallHandle, Props>(function
         if (cancelled) return;
         setDailyMediaView(() => MediaView);
 
+        const shouldPublish = publishRef.current;
+        // Evita dois CallObjects (StrictMode / remount rápido) — crash nativo no Android
+        if (callRef.current) {
+          try {
+            await callRef.current.leave().catch(() => {});
+            callRef.current.destroy();
+          } catch {
+            // ignore
+          }
+          callRef.current = null;
+        }
         call = Daily.createCallObject({
-          audioSource: publish,
-          videoSource: publish,
+          audioSource: shouldPublish,
+          videoSource: shouldPublish,
         });
         callRef.current = call;
 
@@ -246,8 +285,8 @@ export const NativeDailyCall = forwardRef<NativeDailyCallHandle, Props>(function
           url: roomUrl.split('?')[0],
           token: token || undefined,
           userName: (userName || 'TikaBoom').slice(0, 40),
-          startVideoOff: !publish,
-          startAudioOff: !publish,
+          startVideoOff: !shouldPublish,
+          startAudioOff: !shouldPublish,
         });
 
         if (cancelled) {
@@ -260,7 +299,7 @@ export const NativeDailyCall = forwardRef<NativeDailyCallHandle, Props>(function
           return;
         }
 
-        if (publish) {
+        if (shouldPublish) {
           try {
             await call.setLocalVideo(true);
             await call.setLocalAudio(true);
@@ -302,22 +341,29 @@ export const NativeDailyCall = forwardRef<NativeDailyCallHandle, Props>(function
           });
       }
     };
+    // publish muda sem derrubar a sala — ver effect abaixo
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roomUrl, token, publish, userName]);
+  }, [roomUrl, token, userName]);
 
-  const remote = useMemo(
-    () => participants.filter((p) => !p.local && !!pickTrack(p, 'video')),
-    [participants]
-  );
-  const local = useMemo(() => participants.find((p) => p.local), [participants]);
+  useEffect(() => {
+    const call = callRef.current;
+    if (!call || status !== 'joined') return;
+    call.setLocalVideo(publish).catch((e: unknown) => {
+      console.warn('Daily setLocalVideo:', e);
+    });
+    call.setLocalAudio(publish).catch((e: unknown) => {
+      console.warn('Daily setLocalAudio:', e);
+    });
+  }, [publish, status]);
 
-  const main = publish ? local || remote[0] : remote[0] || local;
-  const pip = publish && remote[0] && local ? remote[0] : null;
-
-  const mainVideo = pickTrack(main, 'video');
-  const mainAudio = main?.local ? null : pickTrack(main, 'audio');
-  const pipVideo = pickTrack(pip || undefined, 'video');
-  const pipAudio = pickTrack(pip || undefined, 'audio');
+  const tiles = useMemo(() => {
+    const localP = participants.find((p) => p.local);
+    const remotesWithVideo = participants.filter((p) => !p.local && !!pickTrack(p, 'video'));
+    // Android: DailyMediaView com track null pode crashar o processo.
+    if (publish && localP) return [localP, ...remotesWithVideo];
+    if (remotesWithVideo.length) return remotesWithVideo;
+    return [];
+  }, [participants, publish]);
 
   if (status === 'error') {
     return (
@@ -328,16 +374,21 @@ export const NativeDailyCall = forwardRef<NativeDailyCallHandle, Props>(function
     );
   }
 
-  if (status !== 'joined' || !DailyMediaView || !main) {
+  if (status !== 'joined' || !DailyMediaView || tiles.length === 0) {
     return (
       <View style={[styles.root, styles.center, style]}>
         <ActivityIndicator color="#C0F93C" size="large" />
         <Text style={styles.hint}>
-          {status === 'joining' ? 'Entrando na LIVE…' : 'Preparando câmera…'}
+          {status === 'joining' || status === 'booting'
+            ? 'Entrando na LIVE…'
+            : 'Preparando câmera…'}
         </Text>
       </View>
     );
   }
+
+  const split = tiles.length > 1;
+  const twoCol = tiles.length > 2;
 
   return (
     <View
@@ -353,36 +404,54 @@ export const NativeDailyCall = forwardRef<NativeDailyCallHandle, Props>(function
         }
       }}
     >
-      <DailyMediaView
-        videoTrack={mainVideo}
-        audioTrack={mainAudio}
-        mirror={!!main?.local}
-        objectFit="cover"
-        zOrder={Platform.OS === 'android' ? 1 : 0}
+      <View
         style={[
-          styles.video,
-          layout.width > 0 && layout.height > 0
-            ? { width: layout.width, height: layout.height }
-            : null,
+          styles.grid,
+          split && !twoCol ? styles.gridSplit : null,
+          twoCol ? styles.gridWrap : null,
         ]}
-      />
-      {pip && DailyMediaView ? (
-        <View style={styles.pip} pointerEvents="none" collapsable={false}>
-          <DailyMediaView
-            videoTrack={pipVideo}
-            audioTrack={pipAudio}
-            mirror={false}
-            objectFit="cover"
-            zOrder={Platform.OS === 'android' ? 2 : 1}
-            style={styles.pipVideo}
-          />
-        </View>
-      ) : null}
-      {publish && local && !mainVideo ? (
-        <View style={styles.overlayHint} pointerEvents="none">
-          <Text style={styles.hint}>Ligando câmera…</Text>
-        </View>
-      ) : null}
+      >
+        {tiles.map((p, index) => {
+          const video = pickTrack(p, 'video');
+          const audio = p.local ? null : pickTrack(p, 'audio');
+          const tileW = twoCol ? Math.floor(layout.width / 2) : layout.width;
+          const tileH = twoCol
+            ? Math.floor(layout.height / Math.ceil(tiles.length / 2))
+            : split
+              ? Math.floor(layout.height / tiles.length)
+              : layout.height;
+          return (
+            <View
+              key={p.session_id}
+              style={[styles.tile, { width: tileW || '100%', height: tileH || '100%' }]}
+              collapsable={false}
+            >
+              {video ? (
+                <DailyMediaView
+                  videoTrack={video}
+                  audioTrack={audio || false}
+                  mirror={!!p.local}
+                  objectFit="cover"
+                  zOrder={Platform.OS === 'android' ? index + 1 : 0}
+                  style={{ width: '100%', height: '100%', backgroundColor: '#000' }}
+                />
+              ) : (
+                <View style={styles.tilePlaceholder}>
+                  <ActivityIndicator color="#C0F93C" />
+                  <Text style={styles.tilePlaceholderText}>
+                    {p.local ? 'Abrindo câmera…' : 'Conectando…'}
+                  </Text>
+                </View>
+              )}
+              <View style={styles.nameTag} pointerEvents="none">
+                <Text style={styles.nameTagText} numberOfLines={1}>
+                  {p.local ? 'Você' : p.user_name || 'Convidado'}
+                </Text>
+              </View>
+            </View>
+          );
+        })}
+      </View>
     </View>
   );
 });
@@ -397,21 +466,42 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'transparent',
   },
-  pip: {
-    position: 'absolute',
-    right: 12,
-    top: 96,
-    width: 108,
-    height: 152,
-    borderRadius: 12,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.35)',
-  },
-  pipVideo: {
-    width: '100%',
-    height: '100%',
+  grid: {
+    ...StyleSheet.absoluteFillObject,
     backgroundColor: 'transparent',
+  },
+  gridSplit: {
+    flexDirection: 'column',
+  },
+  gridWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  tile: {
+    overflow: 'hidden',
+    backgroundColor: 'transparent',
+  },
+  tileFill: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  tileSplit: {
+    flex: 1,
+    width: '100%',
+  },
+  nameTag: {
+    position: 'absolute',
+    left: 10,
+    bottom: 10,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    maxWidth: '72%',
+  },
+  nameTagText: {
+    color: '#fff',
+    fontSize: 11,
+    fontWeight: '700',
   },
   center: {
     alignItems: 'center',
@@ -438,6 +528,19 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  tilePlaceholder: {
+    flex: 1,
+    width: '100%',
+    height: '100%',
+    backgroundColor: '#0a0a0a',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  tilePlaceholderText: {
+    color: 'rgba(255,255,255,0.7)',
+    fontSize: 12,
   },
 });
 

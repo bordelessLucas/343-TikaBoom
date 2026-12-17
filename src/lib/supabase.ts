@@ -1,9 +1,17 @@
 import 'react-native-url-polyfill/auto';
 import { createClient, Session, User } from '@supabase/supabase-js';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import Constants from 'expo-constants';
 
-const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL ?? '';
-const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '';
+const extra = (Constants.expoConfig?.extra || {}) as Record<string, unknown>;
+const supabaseUrl = (
+  process.env.EXPO_PUBLIC_SUPABASE_URL ||
+  String(extra.supabaseUrl || '')
+).trim();
+const supabaseAnonKey = (
+  process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ||
+  String(extra.supabaseAnonKey || '')
+).trim();
 
 if (!supabaseUrl || !supabaseAnonKey) {
   console.warn(

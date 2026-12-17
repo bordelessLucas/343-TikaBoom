@@ -32,17 +32,24 @@ interface FeedItem {
 }
 
 export const Home = () => {
-    const { currentScreen } = useNavigation();
+    const { currentScreen, navigate } = useNavigation();
     const [currentIndex, setCurrentIndex] = useState(0);
     const [activeTab, setActiveTab] = useState<TopBarTab>('forYou');
     const [feedItems, setFeedItems] = useState<FeedItem[]>([]);
     const [loading, setLoading] = useState(true);
     const [pausedPostId, setPausedPostId] = useState<string | null>(null);
+    const [likeBurst, setLikeBurst] = useState({ postId: '', n: 0, x: 0, y: 0 });
     const flatListRef = useRef<FlatList>(null);
     const tapRef = useRef<{ x: number; y: number; t: number } | null>(null);
     const scrollingRef = useRef(false);
     const skipTapRef = useRef(false);
     const currentIndexRef = useRef(0);
+    const feedItemsRef = useRef<FeedItem[]>([]);
+    const contentYRef = useRef(0);
+    const startYOffsetRef = useRef(0);
+    const pauseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const lastTapRef = useRef<{ t: number; id: string } | null>(null);
+    feedItemsRef.current = feedItems;
 
     // TopBar + bottom nav são overlay — o snap usa a altura total do container
     const win = useWindowDimensions();
@@ -57,6 +64,7 @@ export const Home = () => {
     useEffect(() => {
         return () => {
             stopAllSounds();
+            if (pauseTimerRef.current) clearTimeout(pauseTimerRef.current);
         };
     }, []);
 
@@ -235,10 +243,27 @@ export const Home = () => {
 
     const markUserInteract = useCallback(() => {
         skipTapRef.current = true;
+        if (pauseTimerRef.current) {
+            clearTimeout(pauseTimerRef.current);
+            pauseTimerRef.current = null;
+        }
     }, []);
+
+    const openAuthorProfile = useCallback(
+        (authorId: string) => {
+            const uid = auth.currentUser?.uid;
+            if (uid && authorId === uid) {
+                navigate('MyProfile');
+                return;
+            }
+            navigate('Profile', { userId: authorId });
+        },
+        [navigate]
+    );
 
     const handleFeedTouchStart = (e: GestureResponderEvent) => {
         scrollingRef.current = false;
+        startYOffsetRef.current = contentYRef.current;
         tapRef.current = {
             x: e.nativeEvent.pageX,
             y: e.nativeEvent.pageY,
@@ -253,21 +278,65 @@ export const Home = () => {
             skipTapRef.current = false;
             return;
         }
-        if (!start || scrollingRef.current) return;
+        if (!start) return;
 
-        const dx = Math.abs(e.nativeEvent.pageX - start.x);
-        const dy = Math.abs(e.nativeEvent.pageY - start.y);
-        const dt = Date.now() - start.t;
-        if (dx > 14 || dy > 14 || dt > 400) return;
+        const item = feedItemsRef.current[currentIndexRef.current];
+        const rawDx = e.nativeEvent.pageX - start.x;
+        const rawDy = e.nativeEvent.pageY - start.y;
+        const scrolledVertically = Math.abs(contentYRef.current - startYOffsetRef.current) > 28;
 
-        const { pageY } = e.nativeEvent;
+        // Arrastar da direita para a esquerda abre o perfil (estilo TikTok)
+        if (
+            item?.authorId &&
+            !scrolledVertically &&
+            rawDx < -72 &&
+            Math.abs(rawDx) > Math.abs(rawDy) * 1.1
+        ) {
+            if (pauseTimerRef.current) {
+                clearTimeout(pauseTimerRef.current);
+                pauseTimerRef.current = null;
+            }
+            openAuthorProfile(item.authorId);
+            return;
+        }
+
+        if (scrollingRef.current || scrolledVertically) return;
+
+        const dx = Math.abs(rawDx);
+        const dy = Math.abs(rawDy);
+        if (dx > 14 || dy > 14) return;
+
+        const { pageY, pageX } = e.nativeEvent;
         if (pageY < 110) return;
         if (pageY > pageH - 88) return;
+        if (pageX > pageW - 78) return;
+        if (!item) return;
 
-        const item = feedItems[currentIndexRef.current];
-        if (!item || item.mediaType === 'photo') return;
+        const now = Date.now();
+        const prev = lastTapRef.current;
+        if (prev && prev.id === item.id && now - prev.t < 320) {
+            lastTapRef.current = null;
+            if (pauseTimerRef.current) {
+                clearTimeout(pauseTimerRef.current);
+                pauseTimerRef.current = null;
+            }
+            setLikeBurst((s) => ({
+                postId: item.postId,
+                n: s.postId === item.postId ? s.n + 1 : 1,
+                x: pageX,
+                y: pageY,
+            }));
+            return;
+        }
 
-        setPausedPostId((prev) => (prev === item.id ? null : item.id));
+        lastTapRef.current = { t: now, id: item.id };
+        if (item.mediaType === 'photo') return;
+
+        if (pauseTimerRef.current) clearTimeout(pauseTimerRef.current);
+        pauseTimerRef.current = setTimeout(() => {
+            pauseTimerRef.current = null;
+            setPausedPostId((p) => (p === item.id ? null : item.id));
+        }, 280);
     };
 
     const getItemLayout = useCallback(
@@ -297,6 +366,9 @@ export const Home = () => {
                     shares={item.shares}
                     postId={item.postId}
                     authorId={item.authorId}
+                    likeSignal={likeBurst.postId === item.postId ? likeBurst.n : 0}
+                    likeAtX={likeBurst.x}
+                    likeAtY={likeBurst.y}
                     soundUrl={item.soundUrl}
                     soundTitle={item.soundTitle}
                     soundArtist={item.soundArtist}
@@ -310,12 +382,12 @@ export const Home = () => {
                 />
             );
         },
-        [currentIndex, pausedPostId, pageW, pageH, markUserInteract]
+        [currentIndex, pausedPostId, pageW, pageH, markUserInteract, likeBurst]
     );
 
     const extraData = useMemo(
-        () => `${currentIndex}|${pausedPostId ?? ''}|${pageW}x${pageH}`,
-        [currentIndex, pausedPostId, pageW, pageH]
+        () => `${currentIndex}|${pausedPostId ?? ''}|${pageW}x${pageH}|${likeBurst.postId}:${likeBurst.n}`,
+        [currentIndex, pausedPostId, pageW, pageH, likeBurst]
     );
 
     return (
@@ -350,8 +422,18 @@ export const Home = () => {
                 removeClippedSubviews
                 onViewableItemsChanged={onViewableItemsChanged}
                 viewabilityConfig={viewabilityConfig}
+                onScroll={(e) => {
+                    contentYRef.current = e.nativeEvent.contentOffset.y;
+                }}
+                scrollEventThrottle={16}
                 onScrollBeginDrag={() => {
-                    scrollingRef.current = true;
+                    if (Math.abs(contentYRef.current - startYOffsetRef.current) > 10) {
+                        scrollingRef.current = true;
+                    }
+                    if (pauseTimerRef.current) {
+                        clearTimeout(pauseTimerRef.current);
+                        pauseTimerRef.current = null;
+                    }
                 }}
                 onMomentumScrollEnd={() => {
                     scrollingRef.current = false;

@@ -150,6 +150,12 @@ export const Login = () => {
                         Não tem uma conta? Cadastre-se
                     </Text>
                 </TouchableOpacity>
+                <TouchableOpacity
+                    style={[styles.registerLink, { marginTop: 4 }]}
+                    onPress={() => navigate("MerchantLogin")}
+                >
+                    <Text style={styles.registerLinkText}>Acesso para lojistas</Text>
+                </TouchableOpacity>
             </KeyboardAvoid>
         </LinearGradient>
     );

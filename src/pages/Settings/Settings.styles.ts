@@ -119,4 +119,26 @@ export const styles = StyleSheet.create({
         color: '#666',
         fontSize: 12,
     },
+    passwordInput: {
+        height: 50,
+        backgroundColor: '#2d2d44',
+        borderRadius: 12,
+        paddingHorizontal: 16,
+        color: '#fff',
+        fontSize: 16,
+        marginBottom: 12,
+    },
+    savePasswordButton: {
+        height: 52,
+        borderRadius: 12,
+        backgroundColor: '#C0F93C',
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginTop: 8,
+    },
+    savePasswordText: {
+        color: '#111',
+        fontWeight: '800',
+        fontSize: 16,
+    },
 });

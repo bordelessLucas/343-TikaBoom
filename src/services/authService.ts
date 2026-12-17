@@ -1,6 +1,8 @@
 import { supabase, auth, refreshAuthUser } from '../lib/supabase';
 import { mapProfile } from '../lib/mappers';
 import { uploadLocalFile } from '../lib/storageUpload';
+import { profilePrivateService } from './profilePrivateService';
+import { assertSignupAllowed } from '../lib/signupRateLimit';
 import type { UserProfile } from '../types/models';
 
 export type { UserProfile };
@@ -9,18 +11,37 @@ export type AuthSessionResult = {
   user: { uid: string; email: string | null; displayName?: string | null };
 };
 
+export type RegisterProfileExtras = {
+  phoneDigits: string;
+  /** Opcional no cadastro social — KYC completo no saque */
+  cpfDigits?: string;
+  birthDateIso: string;
+};
+
 export const authService = {
   async register(
     email: string,
     password: string,
     username: string,
-    displayName: string
+    displayName: string,
+    extras: RegisterProfileExtras
   ): Promise<AuthSessionResult> {
     try {
+      await assertSignupAllowed(email);
+
       const usernameLower = username.toLowerCase();
       const available = await this.isUsernameAvailable(usernameLower);
       if (!available) {
         throw new Error('Este username já está em uso. Escolha outro.');
+      }
+
+      if (extras.cpfDigits) {
+        const { data: cpfTaken } = await supabase
+          .from('profile_private')
+          .select('user_id')
+          .eq('cpf', extras.cpfDigits)
+          .maybeSingle();
+        if (cpfTaken) throw new Error('Este CPF já está cadastrado.');
       }
 
       const { data, error } = await supabase.auth.signUp({
@@ -30,6 +51,9 @@ export const authService = {
           data: {
             username: usernameLower,
             display_name: displayName,
+            phone: extras.phoneDigits,
+            cpf: extras.cpfDigits || '',
+            birth_date: extras.birthDateIso,
           },
         },
       });
@@ -38,9 +62,17 @@ export const authService = {
       if (!data.user) throw new Error('Erro ao criar conta. Tente novamente.');
 
       await refreshAuthUser();
-
-      // Garante perfil (trigger + fallback)
       await this.ensureUserProfile(data.user.id, email, displayName, usernameLower);
+
+      try {
+        await profilePrivateService.upsertMine({
+          phoneDigits: extras.phoneDigits,
+          cpfDigits: extras.cpfDigits || null,
+          birthDateIso: extras.birthDateIso,
+        });
+      } catch {
+        // trigger pode ter criado; não vazar dados sensíveis no log
+      }
 
       return {
         user: {
@@ -51,18 +83,31 @@ export const authService = {
       };
     } catch (error: any) {
       const msg = String(error?.message || '');
-      if (msg.toLowerCase().includes('already registered') || error?.code === 'user_already_exists') {
+      const code = String(error?.code || error?.error_code || '');
+      if (msg.toLowerCase().includes('already registered') || code === 'user_already_exists') {
         throw new Error('Este email já está em uso. Tente fazer login.');
       }
-      if (msg.toLowerCase().includes('password')) {
+      if (msg.toLowerCase().includes('cpf')) {
+        throw new Error('Este CPF já está cadastrado.');
+      }
+      if (code === 'weak_password' || msg.toLowerCase().includes('password')) {
         throw new Error('A senha é muito fraca. Use pelo menos 6 caracteres.');
       }
-      if (msg.toLowerCase().includes('email')) {
-        throw new Error('Email inválido. Verifique o formato do email.');
+      if (
+        code === 'email_address_invalid' ||
+        (msg.toLowerCase().includes('email address') && msg.toLowerCase().includes('invalid'))
+      ) {
+        throw new Error(
+          'Este domínio de email não é aceito. Use um email real (Gmail, Outlook, etc.).'
+        );
       }
-      if (msg.includes('username')) {
+      if (code === 'over_email_send_rate_limit' || code === 'over_request_rate_limit') {
+        throw new Error('Muitas tentativas. Espere um minuto e tente de novo.');
+      }
+      if (msg.includes('username') || msg.includes('Username')) {
         throw new Error('Username já está em uso. Escolha outro.');
       }
+      if (msg.includes('Muitas tentativas')) throw error;
       throw new Error(error.message || 'Erro ao criar conta. Tente novamente.');
     }
   },
@@ -128,8 +173,8 @@ export const authService = {
         display_name: name,
         username: uname,
       });
-    } catch (error) {
-      console.warn('Perfil não gravado no Supabase.', error);
+    } catch {
+      // silencioso — sem dados sensíveis
     }
   },
 
@@ -138,13 +183,26 @@ export const authService = {
     if (error) throw new Error(error.message);
   },
 
-  /**
-   * Encerra a conta no app: anonimiza o perfil e faz logout.
-   * (Hard-delete de auth.users exige edge function com service role.)
-   */
   async deleteAccount(): Promise<void> {
     const uid = auth.currentUser?.uid;
     if (!uid) throw new Error('Faça login para excluir a conta.');
+
+    // Anonimiza dados sensíveis
+    try {
+      await supabase
+        .from('profile_private')
+        .update({
+          phone: null,
+          cpf: null,
+          birth_date: null,
+          kyc_selfie_url: null,
+          kyc_status: 'none',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('user_id', uid);
+    } catch {
+      // ignore
+    }
 
     const tag = `deleted_${uid.slice(0, 8)}`;
     await this.updateUserProfile(uid, {
@@ -162,8 +220,7 @@ export const authService = {
       const { data, error } = await supabase.from('profiles').select('*').eq('id', uid).maybeSingle();
       if (error) throw error;
       return data ? mapProfile(data) : null;
-    } catch (error: any) {
-      console.warn('getUserProfile:', error?.message);
+    } catch {
       return null;
     }
   },
@@ -208,7 +265,6 @@ export const authService = {
       await this.updateUserProfile(uid, { photoURL: downloadURL });
       return downloadURL;
     } catch (error: any) {
-      console.error('Erro ao fazer upload de foto:', error);
       throw new Error(error.message || 'Erro ao fazer upload da foto de perfil');
     }
   },

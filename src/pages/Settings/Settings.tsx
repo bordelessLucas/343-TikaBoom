@@ -14,6 +14,19 @@ import { pushNotificationsService } from '../../services/pushNotificationsServic
 import { notificationsService } from '../../services/notificationsService';
 import { styles } from './Settings.styles';
 import { useSafePad } from '../../hooks/useSafePad';
+import { LegalConsent } from '../LegalConsent/LegalConsent';
+import { LEGAL_VERSION } from '../../legal/legalDocuments';
+import { profilePrivateService } from '../../services/profilePrivateService';
+import {
+  formatBirthDate,
+  formatCpf,
+  formatPhone,
+  isMinAge,
+  isValidCpf,
+  isValidPhone,
+  onlyDigits,
+  parseBirthDateBr,
+} from '../../lib/brPayments';
 
 const PREFS_KEY = '@tikaboom_notification_prefs';
 
@@ -48,6 +61,13 @@ export const Settings = () => {
   const [savingPassword, setSavingPassword] = useState(false);
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [legalModal, setLegalModal] = useState<null | 'terms' | 'lgpd'>(null);
+  const [privateModal, setPrivateModal] = useState(false);
+  const [privPhone, setPrivPhone] = useState('');
+  const [privCpf, setPrivCpf] = useState('');
+  const [privBirth, setPrivBirth] = useState('');
+  const [privError, setPrivError] = useState('');
+  const [privSaving, setPrivSaving] = useState(false);
 
   useEffect(() => {
     adminService.isAdmin(true).then(setIsAdmin);
@@ -250,6 +270,48 @@ export const Settings = () => {
     navigate('MyProfile');
   };
 
+  const openPrivateData = async () => {
+    setPrivError('');
+    try {
+      const p = await profilePrivateService.getMine();
+      setPrivPhone(p?.phone ? formatPhone(p.phone) : '');
+      setPrivCpf(p?.cpf ? formatCpf(p.cpf) : '');
+      if (p?.birthDate) {
+        const [y, m, d] = p.birthDate.split('-');
+        setPrivBirth(y && m && d ? `${d}/${m}/${y}` : '');
+      } else setPrivBirth('');
+    } catch {
+      setPrivPhone('');
+      setPrivCpf('');
+      setPrivBirth('');
+    }
+    setPrivateModal(true);
+  };
+
+  const savePrivateData = async () => {
+    setPrivError('');
+    setPrivSaving(true);
+    try {
+      if (!isValidPhone(privPhone)) throw new Error('Celular inválido.');
+      const birthIso = parseBirthDateBr(privBirth);
+      if (!birthIso) throw new Error('Data de nascimento inválida.');
+      if (!isMinAge(birthIso, 13)) throw new Error('Idade mínima: 13 anos.');
+      const cpfDigits = onlyDigits(privCpf);
+      if (cpfDigits && !isValidCpf(privCpf)) throw new Error('CPF inválido.');
+      await profilePrivateService.upsertMine({
+        phoneDigits: onlyDigits(privPhone),
+        birthDateIso: birthIso,
+        cpfDigits: cpfDigits.length === 11 ? cpfDigits : null,
+      });
+      setPrivateModal(false);
+      toast.show('Dados pessoais atualizados', 'ok');
+    } catch (e: any) {
+      setPrivError(e?.message || 'Não foi possível salvar.');
+    } finally {
+      setPrivSaving(false);
+    }
+  };
+
   const SettingSection = ({ title, children }: { title: string; children: React.ReactNode }) => (
     <View style={styles.section}>
       {!!title && <Text style={styles.sectionTitle}>{title}</Text>}
@@ -389,6 +451,12 @@ export const Settings = () => {
             value={isPrivate}
             onValueChange={handleTogglePrivate}
           />
+          <SettingItem
+            icon="badge"
+            title="Dados pessoais"
+            subtitle="Telefone, CPF e nascimento (só você vê)"
+            onPress={openPrivateData}
+          />
         </SettingSection>
 
         <SettingSection title="Presente Real">
@@ -445,6 +513,21 @@ export const Settings = () => {
           <SettingItem icon="storage" title="Limpar Cache" subtitle="Mídias e dados temporários" onPress={handleClearCache} />
         </SettingSection>
 
+        <SettingSection title="Legal">
+          <SettingItem
+            icon="description"
+            title="Termos de Uso"
+            subtitle={`Versão ${LEGAL_VERSION}`}
+            onPress={() => setLegalModal('terms')}
+          />
+          <SettingItem
+            icon="privacy-tip"
+            title="Privacidade (LGPD)"
+            subtitle="Aviso de privacidade e direitos"
+            onPress={() => setLegalModal('lgpd')}
+          />
+        </SettingSection>
+
         <SettingSection title="Sobre">
           <SettingItem
             icon="info"
@@ -471,6 +554,59 @@ export const Settings = () => {
             }
           />
         </SettingSection>
+
+        {legalModal ? (
+          <Modal visible animationType="slide" onRequestClose={() => setLegalModal(null)}>
+            <LegalConsent
+              mode="read"
+              initialTab={legalModal}
+              onClose={() => setLegalModal(null)}
+            />
+          </Modal>
+        ) : null}
+
+        <Modal visible={privateModal} animationType="slide" onRequestClose={() => setPrivateModal(false)}>
+          <LinearGradient colors={['#28002b', '#1a1a2e', '#0a0a1a']} style={{ flex: 1, padding: 20, paddingTop: safe.paddingTop + 16 }}>
+            <Text style={{ color: '#fff', fontSize: 20, fontWeight: '800', marginBottom: 8 }}>Dados pessoais</Text>
+            <Text style={{ color: 'rgba(255,255,255,0.65)', marginBottom: 16, lineHeight: 20 }}>
+              Esses campos ficam no perfil privado (RLS). Não aparecem para outros usuários.
+            </Text>
+            <TextInput
+              style={styles.passwordInput}
+              placeholder="Celular (11) 91234-5678"
+              placeholderTextColor="#999"
+              value={privPhone}
+              onChangeText={(t) => setPrivPhone(formatPhone(t))}
+              keyboardType="phone-pad"
+              maxLength={15}
+            />
+            <TextInput
+              style={styles.passwordInput}
+              placeholder="Nascimento DD/MM/AAAA"
+              placeholderTextColor="#999"
+              value={privBirth}
+              onChangeText={(t) => setPrivBirth(formatBirthDate(t))}
+              keyboardType="number-pad"
+              maxLength={10}
+            />
+            <TextInput
+              style={styles.passwordInput}
+              placeholder="CPF 000.000.000-00"
+              placeholderTextColor="#999"
+              value={privCpf}
+              onChangeText={(t) => setPrivCpf(formatCpf(t))}
+              keyboardType="number-pad"
+              maxLength={14}
+            />
+            {privError ? <Text style={{ color: '#FF6B6B', marginBottom: 10 }}>{privError}</Text> : null}
+            <TouchableOpacity style={styles.savePasswordButton} onPress={savePrivateData} disabled={privSaving}>
+              <Text style={styles.savePasswordText}>{privSaving ? 'Salvando…' : 'Salvar'}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={{ marginTop: 14, alignItems: 'center' }} onPress={() => setPrivateModal(false)}>
+              <Text style={{ color: '#fff', fontWeight: '700' }}>Fechar</Text>
+            </TouchableOpacity>
+          </LinearGradient>
+        </Modal>
 
         <SettingSection title="">
           <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>

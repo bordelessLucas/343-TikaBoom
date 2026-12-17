@@ -9,6 +9,7 @@ import {
     Alert,
     AppState,
     Platform,
+    Animated,
 } from 'react-native';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -54,6 +55,10 @@ interface VideoItemProps {
     /** Estado já enriquecido no feed — evita getPost por célula */
     initialLiked?: boolean;
     initialSaved?: boolean;
+    /** Incrementa no double-tap do feed para curtir (não descurte) */
+    likeSignal?: number;
+    likeAtX?: number;
+    likeAtY?: number;
     onView?: () => void;
     onUserInteract?: () => void;
     pageWidth?: number;
@@ -84,6 +89,9 @@ function VideoItemComponent({
     soundCredit,
     initialLiked = false,
     initialSaved = false,
+    likeSignal = 0,
+    likeAtX,
+    likeAtY,
     onView,
     onUserInteract,
     pageWidth,
@@ -104,6 +112,11 @@ function VideoItemComponent({
     };
 
     const [isLiked, setIsLiked] = useState(initialLiked);
+    const isLikedRef = useRef(initialLiked);
+    const lastLikeSignalRef = useRef(0);
+    const heartScale = useRef(new Animated.Value(0)).current;
+    const heartOpacity = useRef(new Animated.Value(0)).current;
+    const [heartPos, setHeartPos] = useState({ x: width / 2, y: height / 2 });
     const [likes, setLikes] = useState(initialLikes);
     const [isSaved, setIsSaved] = useState(initialSaved);
     const [saves, setSaves] = useState(initialSaves);
@@ -139,10 +152,63 @@ function VideoItemComponent({
 
     useEffect(() => {
         setIsLiked(initialLiked);
+        isLikedRef.current = initialLiked;
         setLikes(initialLikes);
         setIsSaved(initialSaved);
         setSaves(initialSaves);
     }, [postId, initialLiked, initialLikes, initialSaved, initialSaves]);
+
+    const spawnLikeHeart = (x?: number, y?: number) => {
+        setHeartPos({
+            x: typeof x === 'number' ? x : width / 2,
+            y: typeof y === 'number' ? y : height / 2,
+        });
+        heartScale.setValue(0.35);
+        heartOpacity.setValue(1);
+        Animated.parallel([
+            Animated.spring(heartScale, {
+                toValue: 1,
+                friction: 4,
+                tension: 160,
+                useNativeDriver: true,
+            }),
+            Animated.sequence([
+                Animated.delay(320),
+                Animated.timing(heartOpacity, {
+                    toValue: 0,
+                    duration: 280,
+                    useNativeDriver: true,
+                }),
+            ]),
+        ]).start();
+    };
+
+    const likeOnly = async () => {
+        const user = auth.currentUser;
+        if (!user) {
+            Alert.alert('Login necessário', 'Você precisa estar logado para curtir posts');
+            return;
+        }
+        if (!postId) return;
+        spawnLikeHeart(likeAtX, likeAtY);
+        if (isLikedRef.current) return;
+
+        const prevLikes = likes;
+        isLikedRef.current = true;
+        setIsLiked(true);
+        setLikes((n) => n + 1);
+        try {
+            const result = await postsService.toggleLike(postId, user.uid);
+            setIsLiked(result.liked);
+            isLikedRef.current = result.liked;
+            setLikes(result.likes);
+        } catch (error: any) {
+            isLikedRef.current = false;
+            setIsLiked(false);
+            setLikes(prevLikes);
+            Alert.alert('Erro', error.message || 'Não foi possível curtir o post');
+        }
+    };
 
     useEffect(() => {
         if (isPhoto || !mountPlayer) return;
@@ -261,6 +327,14 @@ function VideoItemComponent({
         }
     }, [isPhoto, isActive, postId, hasViewed, onView]);
 
+    useEffect(() => {
+        if (!likeSignal || likeSignal === lastLikeSignalRef.current) return;
+        lastLikeSignalRef.current = likeSignal;
+        void likeOnly();
+        // likeAt acompanha o mesmo sinal do feed
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [likeSignal]);
+
     const handleLike = async () => {
         const user = auth.currentUser;
         if (!user) {
@@ -275,15 +349,18 @@ function VideoItemComponent({
         const prevLiked = isLiked;
         const prevLikes = likes;
         const nextLiked = !isLiked;
+        isLikedRef.current = nextLiked;
         setIsLiked(nextLiked);
         setLikes(nextLiked ? likes + 1 : Math.max(0, likes - 1));
 
         try {
             const result = await postsService.toggleLike(postId, user.uid);
             setIsLiked(result.liked);
+            isLikedRef.current = result.liked;
             setLikes(result.likes);
         } catch (error: any) {
             setIsLiked(prevLiked);
+            isLikedRef.current = prevLiked;
             setLikes(prevLikes);
             Alert.alert('Erro', error.message || 'Não foi possível curtir o post');
         }
@@ -370,6 +447,21 @@ function VideoItemComponent({
                     <MaterialIcons name="play-arrow" size={72} color="#FFFFFF" />
                 </View>
             ) : null}
+
+            <Animated.View
+                pointerEvents="none"
+                style={[
+                    styles.doubleTapHeart,
+                    {
+                        left: heartPos.x - 48,
+                        top: heartPos.y - 48,
+                        opacity: heartOpacity,
+                        transform: [{ scale: heartScale }],
+                    },
+                ]}
+            >
+                <MaterialIcons name="favorite" size={96} color="#FF2D55" />
+            </Animated.View>
 
             {(videoFailed || photoFailed) && isActive && (
                 <View style={styles.mediaError} accessibilityRole="alert">
@@ -507,6 +599,14 @@ const styles = StyleSheet.create({
         width: '100%',
         height: '100%',
         backgroundColor: '#000',
+    },
+    doubleTapHeart: {
+        position: 'absolute',
+        width: 96,
+        height: 96,
+        alignItems: 'center',
+        justifyContent: 'center',
+        zIndex: 45,
     },
     pauseBadge: {
         position: 'absolute',

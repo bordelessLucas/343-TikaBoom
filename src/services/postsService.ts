@@ -115,6 +115,7 @@ export const postsService = {
 
       const fileExtension =
         type === 'video' ? 'mp4' : uri.toLowerCase().includes('.png') ? 'png' : 'jpg';
+      // path relativo ao bucket `media` (Blob usa prefixo media/<uid>/)
       const path = `${uid}/${type}_${Date.now()}.${fileExtension}`;
       const contentType =
         type === 'video'

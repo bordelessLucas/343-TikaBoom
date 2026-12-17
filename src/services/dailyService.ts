@@ -71,6 +71,7 @@ export async function createDailyRoom(
         enable_network_ui: false,
         enable_emoji_reactions: false,
         enable_hand_raising: false,
+        owner_only_broadcast: false,
       },
     }),
   });
@@ -114,6 +115,7 @@ export async function ensureDailyRoomNoPrejoin(roomName: string): Promise<void> 
         enable_network_ui: false,
         enable_emoji_reactions: false,
         enable_hand_raising: false,
+        owner_only_broadcast: false,
       },
     }),
   }).catch(() => {});
@@ -138,9 +140,17 @@ export async function createDailyMeetingToken(params: {
   isOwner?: boolean;
   /** Viewer: false pra não pedir nome. Host: true pra liberar câmera com toque. */
   enablePrejoinUi?: boolean;
+  /** false = só assiste (sem câmera). true = pode publicar (host/convidado). */
+  canSend?: boolean;
+  startVideoOff?: boolean;
+  startAudioOff?: boolean;
 }): Promise<string> {
   const apiKey = getDailyApiKey();
   if (!apiKey) throw new Error('Daily não configurado');
+
+  const canSend = params.canSend !== false;
+  const startVideoOff = params.startVideoOff ?? false;
+  const startAudioOff = params.startAudioOff ?? false;
 
   const res = await fetch(`${DAILY_API}/meeting-tokens`, {
     method: 'POST',
@@ -154,9 +164,14 @@ export async function createDailyMeetingToken(params: {
         user_name: (params.userName || 'TikaBoom').slice(0, 40),
         is_owner: !!params.isOwner,
         enable_screenshare: false,
-        start_video_off: false,
-        start_audio_off: false,
-        enable_prejoin_ui: params.enablePrejoinUi ?? !!params.isOwner,
+        start_video_off: startVideoOff,
+        start_audio_off: startAudioOff,
+        enable_prejoin_ui: params.enablePrejoinUi ?? false,
+        permissions: {
+          canSend: canSend
+            ? true
+            : [],
+        },
       },
     }),
   });

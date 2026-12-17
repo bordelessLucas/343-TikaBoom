@@ -4,6 +4,17 @@ import type { Notification } from '../types/models';
 
 export type { Notification };
 
+/** UUID v4 compatível com RN (Hermes nem sempre tem crypto.randomUUID). */
+function newNotificationId(): string {
+  const c = globalThis.crypto as Crypto | undefined;
+  if (c?.randomUUID) return c.randomUUID();
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (ch) => {
+    const r = (Math.random() * 16) | 0;
+    const v = ch === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
 export const notificationsService = {
   async createNotification(
     notification: Omit<Notification, 'id' | 'createdAt'>,
@@ -26,24 +37,22 @@ export const notificationsService = {
       if (notification.commentText) payload.comment_text = notification.commentText;
       if (notification.messageText) payload.message_text = notification.messageText;
 
-      const { data, error } = await supabase
-        .from('notifications')
-        .insert(payload)
-        .select('id')
-        .single();
+      // Gera id no cliente: evita depender do RETURNING/SELECT após insert
+      // (a notificação é do destinatário; o ator só passa no WITH CHECK de insert).
+      const id = newNotificationId();
+      payload.id = id;
+
+      const { error } = await supabase.from('notifications').insert(payload);
       if (error) throw error;
 
       // A Edge Function busca os tokens do destinatário e envia ao Expo.
       // A falha de push não invalida a notificação já salva no aplicativo.
-      if (data?.id) {
-        if (options.sendPush !== false) {
-          this.deliverPush(data.id).catch((pushError) =>
-            console.warn('Push externo não enviado:', pushError)
-          );
-        }
-        return data.id;
+      if (options.sendPush !== false) {
+        this.deliverPush(id).catch((pushError) =>
+          console.warn('Push externo não enviado:', pushError)
+        );
       }
-      throw new Error('Não foi possível identificar a notificação criada.');
+      return id;
     } catch (error: any) {
       console.error('Erro ao criar notificação:', error);
       throw new Error(error.message || 'Erro ao criar notificação');

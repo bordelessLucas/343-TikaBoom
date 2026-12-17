@@ -9,6 +9,7 @@ module.exports = ({ config }) => {
   const deepArDomain = (process.env.EXPO_PUBLIC_DEEPAR_APP_DOMAIN || '').trim();
   const supabaseUrl = (process.env.EXPO_PUBLIC_SUPABASE_URL || '').trim();
   const supabaseAnonKey = (process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '').trim();
+  const mediaDriver = (process.env.EXPO_PUBLIC_MEDIA_DRIVER || 'blob').trim();
 
   return {
     ...config,
@@ -20,6 +21,7 @@ module.exports = ({ config }) => {
       deepArAppDomain: deepArDomain,
       supabaseUrl,
       supabaseAnonKey,
+      mediaDriver,
     },
   };
 };
